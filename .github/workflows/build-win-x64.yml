@@ -341,9 +341,26 @@ jobs:
             done | sha256sum | awk '{ print $1 }'
           }
 
+          count_keys() {
+            local dir="$1"
+            local mode="$2"
+            if [ ! -d "$dir" ]; then echo "0"; return; fi
+            (
+              cd "$dir"
+              case "$mode" in
+                all)    find . -maxdepth 1 -type f ;;
+                noqt)   find . -maxdepth 1 -type f ! -iname 'qt_*' ;;
+                onlyqt) find . -maxdepth 1 -type f -iname 'qt_*' ;;
+              esac
+            ) | wc -l | tr -d ' '
+          }
+
           echo "BEFORE_TP_HASH=$(hash_keys "$TBUILD/ThirdParty/cache_keys" all)" >> "$GITHUB_ENV"
           echo "BEFORE_LIBS_HASH=$(hash_keys "$LibrariesPath/cache_keys" noqt)" >> "$GITHUB_ENV"
           echo "BEFORE_QT_HASH=$(hash_keys "$LibrariesPath/cache_keys" onlyqt)" >> "$GITHUB_ENV"
+          echo "BEFORE_TP_CNT=$(count_keys "$TBUILD/ThirdParty/cache_keys" all)" >> "$GITHUB_ENV"
+          echo "BEFORE_LIBS_CNT=$(count_keys "$LibrariesPath/cache_keys" noqt)" >> "$GITHUB_ENV"
+          echo "BEFORE_QT_CNT=$(count_keys "$LibrariesPath/cache_keys" onlyqt)" >> "$GITHUB_ENV"
 
       # 预留超时缓冲（285 分钟 < 360 分钟），确保即使首次冷编依赖超时也能先落盘缓存
       - name: Prepare third-party dependencies (win.bat)
@@ -401,29 +418,50 @@ jobs:
             done | sha256sum | awk '{ print $1 }'
           }
 
+          count_keys() {
+            local dir="$1"
+            local mode="$2"
+            if [ ! -d "$dir" ]; then echo "0"; return; fi
+            (
+              cd "$dir"
+              case "$mode" in
+                all)    find . -maxdepth 1 -type f ;;
+                noqt)   find . -maxdepth 1 -type f ! -iname 'qt_*' ;;
+                onlyqt) find . -maxdepth 1 -type f -iname 'qt_*' ;;
+              esac
+            ) | wc -l | tr -d ' '
+          }
+
           AFTER_TP_HASH="$(hash_keys "$TBUILD/ThirdParty/cache_keys" all)"
           AFTER_LIBS_HASH="$(hash_keys "$LibrariesPath/cache_keys" noqt)"
           AFTER_QT_HASH="$(hash_keys "$LibrariesPath/cache_keys" onlyqt)"
+          AFTER_TP_CNT="$(count_keys "$TBUILD/ThirdParty/cache_keys" all)"
+          AFTER_LIBS_CNT="$(count_keys "$LibrariesPath/cache_keys" noqt)"
+          AFTER_QT_CNT="$(count_keys "$LibrariesPath/cache_keys" onlyqt)"
 
-          echo "SAVE_TP=$([ "$AFTER_TP_HASH" != "$BEFORE_TP_HASH" ] && echo true || echo false)" >> "$GITHUB_ENV"
-          echo "SAVE_LIBS=$([ "$AFTER_LIBS_HASH" != "$BEFORE_LIBS_HASH" ] && echo true || echo false)" >> "$GITHUB_ENV"
-          echo "SAVE_QT=$([ "$AFTER_QT_HASH" != "$BEFORE_QT_HASH" ] && echo true || echo false)" >> "$GITHUB_ENV"
+          SAVE_TP=$([ "$AFTER_TP_HASH" != "$BEFORE_TP_HASH" ] && [ "$AFTER_TP_CNT" -ge "${BEFORE_TP_CNT:-0}" ] && echo true || echo false)
+          SAVE_LIBS=$([ "$AFTER_LIBS_HASH" != "$BEFORE_LIBS_HASH" ] && [ "$AFTER_LIBS_CNT" -ge "${BEFORE_LIBS_CNT:-0}" ] && echo true || echo false)
+          SAVE_QT=$([ "$AFTER_QT_HASH" != "$BEFORE_QT_HASH" ] && [ "$AFTER_QT_CNT" -ge "${BEFORE_QT_CNT:-0}" ] && [ "$AFTER_QT_CNT" -gt 0 ] && echo true || echo false)
+
+          echo "SAVE_TP=$SAVE_TP" >> "$GITHUB_ENV"
+          echo "SAVE_LIBS=$SAVE_LIBS" >> "$GITHUB_ENV"
+          echo "SAVE_QT=$SAVE_QT" >> "$GITHUB_ENV"
 
           echo "=== Cache state ==="
-          echo "TP changed: $([ "$AFTER_TP_HASH" != "$BEFORE_TP_HASH" ] && echo YES || echo NO)"
-          echo "Libs changed: $([ "$AFTER_LIBS_HASH" != "$BEFORE_LIBS_HASH" ] && echo YES || echo NO)"
-          echo "Qt changed: $([ "$AFTER_QT_HASH" != "$BEFORE_QT_HASH" ] && echo YES || echo NO)"
+          echo "TP save=$SAVE_TP ($BEFORE_TP_CNT -> $AFTER_TP_CNT)"
+          echo "Libs save=$SAVE_LIBS ($BEFORE_LIBS_CNT -> $AFTER_LIBS_CNT)"
+          echo "Qt save=$SAVE_QT ($BEFORE_QT_CNT -> $AFTER_QT_CNT)"
           du -sh "$TBUILD/ThirdParty" "$LibrariesPath" 2>/dev/null || true
 
       - name: Save ThirdParty cache
-        if: always() && env.SAVE_TP == 'true'
+        if: (!cancelled()) && env.SAVE_TP == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: win-x64-tp-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
       - name: Save Libraries cache (non-Qt)
-        if: always() && env.SAVE_LIBS == 'true'
+        if: (!cancelled()) && env.SAVE_LIBS == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -435,7 +473,7 @@ jobs:
           key: win-x64-libs-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
       - name: Save Qt cache
-        if: always() && env.SAVE_QT == 'true'
+        if: (!cancelled()) && env.SAVE_QT == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
