@@ -142,6 +142,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 30
           submodules: recursive
           path: ${{ env.TBUILD }}\tdesktop
 
@@ -489,6 +490,71 @@ jobs:
           key: win-x64-out-${{ env.CACHE_KEY }}-${{ github.run_id }}
           restore-keys: win-x64-out-${{ env.CACHE_KEY }}-
 
+      - name: Sync source mtimes for true incremental build
+        if: env.ONLY_CACHE == 'false'
+        shell: bash
+        run: |
+          REPO="$TBUILD/$REPO_NAME"
+          OUT="$REPO/out"
+          if [ ! -f "$OUT/CMakeCache.txt" ]; then
+            echo "No cached out/CMakeCache.txt; skipping mtime sync."
+            exit 0
+          fi
+          BASE_SHA="5d420068c9f3aed8bada176b44f2d9c54354b80f"
+          if [ -f "$OUT/.ci_last_sha" ]; then
+            BASE_SHA="$(tr -d '\r\n ' < "$OUT/.ci_last_sha")"
+          fi
+          cd "$REPO"
+          if ! git merge-base --is-ancestor "$BASE_SHA" HEAD 2>/dev/null; then
+            echo "Base SHA $BASE_SHA is not an ancestor of HEAD; skipping mtime sync."
+            exit 0
+          fi
+          echo "Incremental mtime sync from $BASE_SHA -> $(git rev-parse --short HEAD)"
+          CHANGED_FILE="$RUNNER_TEMP/ci_changed_files.txt"
+          git diff --name-only "$BASE_SHA" HEAD > "$CHANGED_FILE"
+          cat "$CHANGED_FILE"
+          python - "$REPO" "$CHANGED_FILE" <<'PYEOF'
+          import os, sys, time, pathlib
+          repo = pathlib.Path(sys.argv[1])
+          out_dir = repo / 'out'
+          ref_mtime = (out_dir / 'CMakeCache.txt').stat().st_mtime
+          for root, _, files in os.walk(out_dir):
+              for name in files:
+                  if name.endswith(('.obj', '.lib', '.pch')):
+                      try:
+                          mt = os.path.getmtime(os.path.join(root, name))
+                          if mt < ref_mtime:
+                              ref_mtime = mt
+                      except OSError:
+                          pass
+          ref_mtime -= 120.0
+          now = time.time()
+          changed = set()
+          with open(sys.argv[2], encoding='utf-8') as f:
+              for line in f:
+                  rel = line.strip()
+                  if rel:
+                      changed.add(os.path.normcase(os.path.normpath(str(repo / rel))))
+          old_cnt = 0
+          new_cnt = 0
+          for root, dirs, files in os.walk(repo):
+              p = pathlib.Path(root)
+              dirs[:] = [d for d in dirs if (p / d) != out_dir and d != '.git']
+              for name in files:
+                  fp = os.path.join(root, name)
+                  norm = os.path.normcase(os.path.normpath(fp))
+                  try:
+                      if norm in changed:
+                          os.utime(fp, (now, now))
+                          new_cnt += 1
+                      else:
+                          os.utime(fp, (ref_mtime, ref_mtime))
+                          old_cnt += 1
+                  except OSError:
+                      pass
+          print(f'Synced mtimes: {old_cnt} unchanged set older than build tree, {new_cnt} changed touched to now.')
+          PYEOF
+
       - name: Resolve API credentials
         if: env.ONLY_CACHE == 'false'
         shell: bash
@@ -543,13 +609,16 @@ jobs:
           > "%CFG_MARKER%" echo %CFG_FLAGS%
 
           :build
-          cmake --build ..\out --config Release --target Telegram --parallel 3 || exit /b 1
+          cmake --build ..\out --config Release --target Telegram --parallel 2 || exit /b 1
 
       - name: Check build tree cache eligibility
         if: always() && env.ONLY_CACHE == 'false'
         shell: bash
         run: |
           if [ -f "$TBUILD/$REPO_NAME/out/CMakeCache.txt" ]; then
+            if [ "${{ job.status }}" = "success" ]; then
+              printf '%s\n' "$GITHUB_SHA" > "$TBUILD/$REPO_NAME/out/.ci_last_sha"
+            fi
             find "$TBUILD/$REPO_NAME/out" -type f \( -name '*.pdb' -o -name '*.ilk' \) -delete 2>/dev/null || true
             du -sh "$TBUILD/$REPO_NAME/out" 2>/dev/null || true
             echo "SAVE_OUT=true" >> "$GITHUB_ENV"

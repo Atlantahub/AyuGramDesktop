@@ -33,6 +33,9 @@ public:
 
 	void addBunchFromBlocks();
 	void addBunchFrom(const std::vector<not_null<Element*>> &views);
+	void toggleManualTranslation(
+		not_null<HistoryItem*> item,
+		Fn<void()> onUpdated = nullptr);
 
 	[[nodiscard]] rpl::producer<bool> trackingLanguage() const;
 
@@ -82,6 +85,7 @@ private:
 	uint64 _requestToken = 0;
 	bool _requestInProcess = false;
 
+	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
 	rpl::lifetime _trackingLifetime;
 	rpl::lifetime _lifetime;
 

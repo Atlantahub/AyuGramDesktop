@@ -68,7 +68,7 @@ namespace {
 }
 
 [[nodiscard]] QRectF DialogRowCardRect(QRect geometry, bool narrow) {
-	const auto hInset = narrow ? 4. : 6.;
+	const auto hInset = narrow ? 2. : 3.;
 	return QRectF(geometry).adjusted(hInset, 2., -hInset, -2.);
 }
 
@@ -86,7 +86,7 @@ QPainterPath DialogRowCardPath(QRect geometry, bool narrow) {
 	QPainterPath path;
 	const auto card = DialogRowCardRect(geometry, narrow);
 	if (card.width() > 4. && card.height() > 4.) {
-		path.addRoundedRect(card, 10., 10.);
+		path.addRoundedRect(card, 12., 12.);
 	}
 	return path;
 }
@@ -96,9 +96,8 @@ void PaintDialogRowCard(
 		QRect geometry,
 		bool active,
 		bool selected,
-		bool unread,
 		bool narrow) {
-	if (!active && !selected && !unread) {
+	if (!active && !selected) {
 		return;
 	}
 	const auto card = DialogRowCardRect(geometry, narrow);
@@ -125,62 +124,24 @@ void PaintDialogRowCard(
 		}
 		p.setPen(Qt::NoPen);
 		p.setBrush(fillGrad);
-		p.drawRoundedRect(card, 10., 10.);
+		p.drawRoundedRect(card, 12., 12.);
 
 		const auto rimColor = dark
-			? QColor(0xc4, 0xa3, 0xff, 72)
-			: QColor(0x4a, 0x31, 0x8a, 70);
+			? QColor(0xc4, 0xa3, 0xff, 68)
+			: QColor(0x4a, 0x31, 0x8a, 66);
 		p.setBrush(Qt::NoBrush);
 		p.setPen(QPen(rimColor, 1.));
-		p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), 9.5, 9.5);
-
-		const auto barInsetV = std::min(qreal(8.), card.height() * 0.2);
-		const auto barRect = QRectF(
-			card.left() + 1.5,
-			card.top() + barInsetV,
-			3.5,
-			std::max(qreal(8.), card.height() - barInsetV * 2.));
-		QLinearGradient barGrad(barRect.topLeft(), barRect.bottomLeft());
-		if (dark) {
-			barGrad.setColorAt(0.0, QColor(0xc4, 0xa3, 0xff));
-			barGrad.setColorAt(1.0, QColor(0xf4, 0x72, 0xb6));
-		} else {
-			barGrad.setColorAt(0.0, QColor(0xff, 0xd6, 0xec));
-			barGrad.setColorAt(1.0, QColor(0xf4, 0x72, 0xb6));
-		}
-		p.setPen(Qt::NoPen);
-		p.setBrush(barGrad);
-		p.drawRoundedRect(barRect, 1.75, 1.75);
+		p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), 11.5, 11.5);
 	} else {
-		const auto cardFill = selected
-			? (dark ? QColor(0x94, 0x76, 0xe0, 34) : QColor(0x62, 0x46, 0xa8, 22))
-			: (dark ? QColor(0xf4, 0x72, 0xb6, 18) : QColor(0xc9, 0x54, 0x92, 16));
-		const auto cardRim = selected
-			? (dark ? QColor(0xc4, 0xa3, 0xff, 34) : QColor(0x7c, 0x4d, 0xdb, 40))
-			: (dark ? QColor(0xf4, 0x72, 0xb6, 38) : QColor(0xc9, 0x54, 0x92, 36));
+		const auto cardFill = dark
+			? QColor(0x94, 0x76, 0xe0, 34)
+			: QColor(0x62, 0x46, 0xa8, 22);
+		const auto cardRim = dark
+			? QColor(0xc4, 0xa3, 0xff, 34)
+			: QColor(0x7c, 0x4d, 0xdb, 40);
 		p.setBrush(cardFill);
 		p.setPen(QPen(cardRim, 1.));
-		p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), 9.5, 9.5);
-
-		if (unread) {
-			const auto barInsetV = std::min(qreal(10.), card.height() * 0.26);
-			const auto barRect = QRectF(
-				card.left() + 1.5,
-				card.top() + barInsetV,
-				2.5,
-				std::max(qreal(8.), card.height() - barInsetV * 2.));
-			QLinearGradient pillGrad(barRect.topLeft(), barRect.bottomLeft());
-			if (dark) {
-				pillGrad.setColorAt(0.0, QColor(0xf4, 0x72, 0xb6, 220));
-				pillGrad.setColorAt(1.0, QColor(0xc4, 0xa3, 0xff, 195));
-			} else {
-				pillGrad.setColorAt(0.0, QColor(0xc9, 0x54, 0x92, 215));
-				pillGrad.setColorAt(1.0, QColor(0x7c, 0x4d, 0xdb, 185));
-			}
-			p.setPen(Qt::NoPen);
-			p.setBrush(pillGrad);
-			p.drawRoundedRect(barRect, 1.25, 1.25);
-		}
+		p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), 11.5, 11.5);
 	}
 
 	p.restore();

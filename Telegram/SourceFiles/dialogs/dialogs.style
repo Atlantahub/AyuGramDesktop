@@ -88,49 +88,49 @@ dialogsTextStyle: defaultTextStyle;
 dialogsDateFont: font(13px);
 dialogsDateSkip: 5px;
 
-dialogsRowHeight: 62px;
+dialogsRowHeight: 72px;
 dialogsFilterPadding: point(7px, 7px);
 dialogsFilterSkip: 4px;
 
 defaultDialogRow: DialogRow {
 	height: dialogsRowHeight;
-	padding: margins(10px, 8px, 10px, 8px);
-	photoSize: 46px;
-	nameLeft: 68px;
-	nameTop: 10px;
-	textLeft: 68px;
-	textTop: 34px;
+	padding: margins(12px, 11px, 12px, 11px);
+	photoSize: 50px;
+	nameLeft: 74px;
+	nameTop: 13px;
+	textLeft: 74px;
+	textTop: 40px;
 }
 communityRequestableListItem: PeerListItem(defaultPeerListItem) {
-	height: dialogsRowHeight;            // == st::defaultDialogRow.height (62px)
-	photoSize: 46px;                     // == st::defaultDialogRow.photoSize
-	photoPosition: point(10px, 8px);     // == st::defaultDialogRow.padding left/top (10,8)
-	namePosition: point(68px, 10px);     // == st::defaultDialogRow.nameLeft / nameTop
-	statusPosition: point(68px, 34px);   // == st::defaultDialogRow.textLeft / textTop
+	height: dialogsRowHeight;            // == st::defaultDialogRow.height (72px)
+	photoSize: 50px;                     // == st::defaultDialogRow.photoSize
+	photoPosition: point(12px, 11px);    // == st::defaultDialogRow.padding left/top (12,11)
+	namePosition: point(74px, 13px);     // == st::defaultDialogRow.nameLeft / nameTop
+	statusPosition: point(74px, 40px);   // == st::defaultDialogRow.textLeft / textTop
 }
 communityRequestableList: PeerList(defaultPeerList) {
 	item: communityRequestableListItem;
 }
 taggedDialogRow: DialogRow(defaultDialogRow) {
-	height: 72px;
-	textTop: 30px;
-	tagTop: 52px;
+	height: 82px;
+	textTop: 35px;
+	tagTop: 58px;
 }
 forumDialogRow: DialogRow(defaultDialogRow) {
-	height: 80px;
-	textTop: 32px;
+	height: 90px;
+	textTop: 37px;
 	topicsSkip: 8px;
 	topicsSkipBig: 14px;
 	topicsHeight: 21px;
 }
 taggedForumDialogRow: DialogRow(forumDialogRow) {
-	height: 96px;
-	tagTop: 77px;
+	height: 106px;
+	tagTop: 84px;
 }
 communityInfoDialogRow: DialogRow(defaultDialogRow) {
-	padding: margins(22px, 8px, 18px, 8px);
-	nameLeft: 80px;
-	textLeft: 80px;
+	padding: margins(22px, 11px, 18px, 11px);
+	nameLeft: 84px;
+	textLeft: 84px;
 }
 communityInfoTaggedDialogRow: DialogRow(taggedDialogRow) {
 	padding: margins(22px, 8px, 18px, 8px);

@@ -19,7 +19,6 @@ void PaintDialogRowCard(
 	QRect geometry,
 	bool active,
 	bool selected,
-	bool unread,
 	bool narrow);
 
 void PaintTranslateBarBackground(

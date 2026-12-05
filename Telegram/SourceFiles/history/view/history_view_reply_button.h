@@ -150,3 +150,85 @@ private:
 };
 
 } // namespace HistoryView::ReplyButton
+
+namespace HistoryView::TranslateButton {
+
+enum class Mode : uchar {
+	Translate,
+	Loading,
+	Original,
+};
+
+struct ButtonParameters {
+	[[nodiscard]] ButtonParameters translated(QPoint delta) const {
+		auto result = *this;
+		result.center += delta;
+		result.pointer += delta;
+		return result;
+	}
+
+	FullMsgId context;
+	QPoint center;
+	QPoint pointer;
+	QPoint globalPointer;
+	ClickHandlerPtr link;
+	int visibleTop = 0;
+	int visibleBottom = 0;
+	Mode mode = Mode::Translate;
+	bool outside = false;
+};
+
+[[nodiscard]] QSize ComputeButtonSize(Mode mode);
+
+class Manager final
+	: public base::has_weak_ptr
+	, public ClickHandlerHost {
+public:
+	explicit Manager(Fn<void(QRect)> buttonUpdate);
+	~Manager();
+
+	void updateButton(ButtonParameters parameters);
+	void refreshMode(FullMsgId context, Mode mode);
+	[[nodiscard]] bool hasActiveContext(FullMsgId context) const {
+		return _current && (_current->context == context);
+	}
+	void paint(QPainter &p, const PaintContext &context);
+	[[nodiscard]] TextState buttonTextState(QPoint position) const;
+	void remove(FullMsgId context);
+
+protected:
+	void clickHandlerPressedChanged(
+		const ClickHandlerPtr &action,
+		bool pressed) override;
+
+private:
+	struct Entry {
+		FullMsgId context;
+		QRect geometry;
+		Mode mode = Mode::Translate;
+		float64 targetOpacity = 0.;
+		Ui::Animations::Simple opacityAnimation;
+		Ui::Animations::Simple hoverAnimation;
+		bool hovered = false;
+		bool hiding = false;
+	};
+
+	void startHide();
+	void removeStale();
+	void paintEntry(
+		QPainter &p,
+		const PaintContext &context,
+		Entry &entry);
+
+	const Fn<void(QRect)> _buttonUpdate;
+	FullMsgId _context;
+	QPoint _lastPointer;
+	ClickHandlerPtr _link;
+	std::unique_ptr<Entry> _current;
+	std::vector<std::unique_ptr<Entry>> _hiding;
+	std::unique_ptr<Ui::RippleAnimation> _ripple;
+	base::Timer _hideTimer;
+
+};
+
+} // namespace HistoryView::TranslateButton

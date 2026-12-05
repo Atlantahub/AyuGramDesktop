@@ -51,6 +51,7 @@ TranslateTracker::TranslateTracker(not_null<History*> history)
 }
 
 TranslateTracker::~TranslateTracker() {
+	*_alive = false;
 	cancelToRequest();
 	cancelSentRequest();
 }
@@ -149,7 +150,8 @@ bool TranslateTracker::add(
 		|| item->isOnlyEmojiAndSpaces()) {
 		return false;
 	}
-	if (item->translationShowRequiresCheck(_bunchTranslatedTo)) {
+	if ((_bunchTranslatedTo || !item->isManuallyTranslated())
+		&& item->translationShowRequiresCheck(_bunchTranslatedTo)) {
 		_switchTranslations[item] = _bunchTranslatedTo;
 	}
 	if (!skipDependencies) {
@@ -219,6 +221,72 @@ void TranslateTracker::finishBunch() {
 		_switchTranslations.clear();
 	}
 	requestSome();
+}
+
+void TranslateTracker::toggleManualTranslation(
+		not_null<HistoryItem*> item,
+		Fn<void()> onUpdated) {
+	if (!item->isRegular()
+		|| item->isService()
+		|| item->originalText().empty()
+		|| item->isOnlyEmojiAndSpaces()) {
+		return;
+	}
+	auto to = Core::App().settings().translateTo();
+	if (!to) {
+		to = Ui::ChooseTranslateTo(_history);
+	}
+	if (!to) {
+		return;
+	}
+	const auto needsRequest = item->toggleManualTranslation(to);
+	_history->owner().requestItemRepaint(item);
+	if (onUpdated) {
+		onUpdated();
+	}
+	if (!needsRequest) {
+		return;
+	}
+	const auto itemId = item->fullId();
+	const auto owner = &_history->owner();
+	const auto peer = item->history()->peer;
+	auto requests = std::vector<Ui::TranslateProviderRequest>();
+	requests.push_back(Ui::PrepareTranslateProviderRequest(
+		_provider.get(),
+		peer,
+		itemId.msg,
+		item->originalText()));
+	const auto alive = _alive;
+	_provider->requestBatch(
+		std::move(requests),
+		to,
+		[alive, owner, itemId, to, onUpdated](
+				int index,
+				Ui::TranslateProviderResult result) {
+			if (!*alive || index != 0) {
+				return;
+			}
+			if (const auto target = owner->message(itemId)) {
+				target->translationDone(
+					to,
+					result.text.value_or(TextWithEntities()));
+				owner->requestItemRepaint(target);
+			}
+			if (onUpdated) {
+				onUpdated();
+			}
+		},
+		[alive, owner, itemId, onUpdated] {
+			if (!*alive) {
+				return;
+			}
+			if (const auto target = owner->message(itemId)) {
+				owner->requestItemRepaint(target);
+			}
+			if (onUpdated) {
+				onUpdated();
+			}
+		});
 }
 
 void TranslateTracker::addBunchFromBlocks() {

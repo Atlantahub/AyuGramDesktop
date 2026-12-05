@@ -40,6 +40,7 @@ struct ChatPaintContextArgs;
 enum class TouchScrollState;
 struct PeerUserpicView;
 class MessageSendingAnimationController;
+class TranslateProvider;
 } // namespace Ui
 
 namespace Dialogs::Ui {
@@ -68,6 +69,11 @@ namespace HistoryView::ReplyButton {
 class Manager;
 struct ButtonParameters;
 } // namespace HistoryView::ReplyButton
+
+namespace HistoryView::TranslateButton {
+class Manager;
+struct ButtonParameters;
+} // namespace HistoryView::TranslateButton
 
 namespace Window {
 struct SectionShow;
@@ -477,6 +483,11 @@ public:
 		not_null<const Element*> view,
 		QPoint position,
 		const TextState &replyState) const;
+	[[nodiscard]] TranslateButton::ButtonParameters translateButtonParameters(
+		not_null<const Element*> view,
+		QPoint position,
+		const TextState &translateState);
+	void triggerManualTranslation(FullMsgId itemId);
 	void toggleFavoriteReaction(not_null<Element*> view) const;
 
 
@@ -979,6 +990,10 @@ private:
 	bool _useCornerReaction = false;
 
 	std::unique_ptr<ReplyButton::Manager> _replyButtonManager;
+	std::unique_ptr<TranslateButton::Manager> _translateButtonManager;
+	FullMsgId _translateButtonLinkId;
+	ClickHandlerPtr _translateButtonLink;
+	std::unique_ptr<Ui::TranslateProvider> _fallbackTranslateProvider;
 
 	std::unique_ptr<TranslateTracker> _translateTracker;
 	std::unique_ptr<ReadMetricsTracker> _readMetricsTracker;

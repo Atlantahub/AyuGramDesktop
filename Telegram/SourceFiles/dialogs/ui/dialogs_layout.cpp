@@ -494,18 +494,13 @@ void PaintRow(
 	if (swipeTranslation) {
 		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
-	const auto hasUnreadAccent = !fakeRow
-		&& ((badgesState.unread && !badgesState.unreadMuted)
-			|| (badgesState.mention && !badgesState.mentionMuted));
-	if (AyuUi::KuromiFx::IsEnabled()
-		&& (context.active || context.selected || hasUnreadAccent)) {
+	if (AyuUi::KuromiFx::IsEnabled() && (context.active || context.selected)) {
 		p.fillRect(geometry, context.currentBg);
 		AyuUi::KuromiFx::PaintDialogRowCard(
 			p,
 			geometry,
 			context.active,
 			context.selected,
-			hasUnreadAccent,
 			context.narrow);
 		if (!(flags & Flag::TopicJumpRipple)) {
 			auto ripple = context.active

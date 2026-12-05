@@ -3519,6 +3519,50 @@ const HistoryMessageTranslation *HistoryItem::translation() const {
 	return Get<HistoryMessageTranslation>();
 }
 
+bool HistoryItem::isManuallyTranslated() const {
+	const auto translation = Get<HistoryMessageTranslation>();
+	return translation && translation->manual;
+}
+
+bool HistoryItem::toggleManualTranslation(LanguageId to) {
+	if (const auto translation = Get<HistoryMessageTranslation>()) {
+		if (translation->used) {
+			translation->manual = false;
+			translationToggle(translation, false);
+			return false;
+		}
+		if (!to) {
+			return false;
+		}
+		if (translation->to == to && !translation->text.empty()) {
+			translation->manual = true;
+			translationToggle(translation, true);
+			return false;
+		}
+		if (translation->requested && translation->to == to) {
+			translation->manual = true;
+			return false;
+		}
+		translation->to = to;
+		translation->manual = true;
+		translation->requested = true;
+		translation->failed = false;
+		translation->text = {};
+		translation->bilingualText = {};
+		translation->richPage = nullptr;
+		return true;
+	}
+	if (!to) {
+		return false;
+	}
+	AddComponents(HistoryMessageTranslation::Bit());
+	const auto added = Get<HistoryMessageTranslation>();
+	added->to = to;
+	added->manual = true;
+	added->requested = true;
+	return true;
+}
+
 bool HistoryItem::translationShowRequiresCheck(LanguageId to) const {
 	// Check if a call to translationShowRequiresRequest(to) is not a no-op.
 	if (!to) {
@@ -3541,6 +3585,7 @@ bool HistoryItem::translationShowRequiresRequest(LanguageId to) {
 	// When changing be sure to reflect in translationShowRequiresCheck(to).
 	if (!to) {
 		if (const auto translation = Get<HistoryMessageTranslation>()) {
+			translation->manual = false;
 			if (!translation->failed && translation->text.empty()) {
 				Assert(!translation->used);
 				RemoveComponents(HistoryMessageTranslation::Bit());
@@ -3623,13 +3668,14 @@ void HistoryItem::translationDone(
 	const auto set = [&](not_null<HistoryMessageTranslation*> translation) {
 		if (result.empty()) {
 			translation->failed = true;
+			translation->manual = false;
 		} else {
 			translation->text = std::move(result);
 			translation->bilingualText = BuildBilingualTranslationText(
 				originalText(),
 				translation->text);
 			translation->richPage = std::move(page);
-			if (_history->translatedTo() == to) {
+			if (_history->translatedTo() == to || translation->manual) {
 				translationToggle(translation, true);
 			}
 		}

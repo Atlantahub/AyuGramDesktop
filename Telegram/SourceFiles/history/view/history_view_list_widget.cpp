@@ -68,6 +68,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/scroll_area.h"
 #include "ui/toast/toast.h"
 #include "ui/inactive_press.h"
+#include "ui/basic_click_handlers.h"
 #include "ui/effects/message_sending_animation_controller.h"
 #include "ui/effects/path_shift_gradient.h"
 #include "ui/effects/reaction_fly_animation.h"
@@ -80,6 +81,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "lang/lang_keys.h"
 #include "lang/lang_tag.h"
+#include "lang/translate_provider.h"
+#include "boxes/translate_box.h"
 #include "boxes/peers/edit_participant_box.h"
 #include "boxes/delete_messages_box.h"
 #include "boxes/moderate_messages_box.h"
@@ -559,6 +562,8 @@ ListWidget::ListWidget(
 	this,
 	[=](QRect updated) { update(updated); }))
 , _replyButtonManager(std::make_unique<ReplyButton::Manager>(
+	[=](QRect updated) { update(updated); }))
+, _translateButtonManager(std::make_unique<TranslateButton::Manager>(
 	[=](QRect updated) { update(updated); }))
 , _translateTracker(MaybeTranslateTracker(_delegate->listTranslateHistory()))
 , _readMetricsTracker(MaybeReadMetricsTracker(
@@ -3252,6 +3257,9 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 	if (_replyButtonManager) {
 		_replyButtonManager->paint(p, context);
 	}
+	if (_translateButtonManager) {
+		_translateButtonManager->paint(p, context);
+	}
 	if (_reactionsManager) {
 		_reactionsManager->paint(p, context);
 	}
@@ -4585,6 +4593,9 @@ void ListWidget::leaveEventHook(QEvent *e) {
 	if (_replyButtonManager) {
 		_replyButtonManager->updateButton({});
 	}
+	if (_translateButtonManager) {
+		_translateButtonManager->updateButton({});
+	}
 	if (const auto view = _overElement) {
 		if (_overState.pointState != PointState::Outside) {
 			repaintItem(view);
@@ -4921,6 +4932,204 @@ ReplyButton::ButtonParameters ListWidget::replyButtonParameters(
 	return result;
 }
 
+TranslateButton::ButtonParameters ListWidget::translateButtonParameters(
+		not_null<const Element*> view,
+		QPoint position,
+		const TextState &translateState) {
+	const auto top = itemTop(view);
+	if (top < 0
+		|| _mouseAction == MouseAction::Dragging
+		|| inSelectionMode().inSelectionMode) {
+		return {};
+	}
+	const auto item = view->data();
+	if (!item->isRegular()
+		|| item->isService()
+		|| item->originalText().empty()
+		|| item->isOnlyEmojiAndSpaces()
+		|| !view->hasBubble()
+		|| view->unwrapped()) {
+		return {};
+	}
+	const auto geometry = view->innerGeometry();
+	if (geometry.width() <= 0 || geometry.height() <= 0) {
+		return {};
+	}
+	const auto mode = [&] {
+		if (const auto translation = item->translation()) {
+			if (translation->used) {
+				return TranslateButton::Mode::Original;
+			}
+			if (translation->requested) {
+				return TranslateButton::Mode::Loading;
+			}
+		}
+		return TranslateButton::Mode::Translate;
+	}();
+	const auto btnSize = TranslateButton::ComputeButtonSize(mode);
+	const auto halfW = btnSize.width() / 2;
+	const auto halfH = btnSize.height() / 2;
+	const auto gap = 10;
+
+	auto centerX = 0;
+	if (view->hasRightLayout()) {
+		centerX = geometry.left() - gap - halfW;
+		if (centerX - halfW < 6) {
+			centerX = std::min(
+				geometry.left() + gap + halfW,
+				width() - halfW - 6);
+		}
+	} else {
+		centerX = geometry.right() + gap + halfW;
+		if (centerX + halfW > width() - 6) {
+			const auto replySkip = ReplyButton::ComputeInnerWidth() + 18;
+			centerX = std::max(
+				halfW + 6,
+				geometry.right() - replySkip - halfW);
+		}
+	}
+	centerX = std::clamp(
+		centerX,
+		halfW + 4,
+		std::max(halfW + 4, width() - halfW - 4));
+
+	auto centerY = geometry.top()
+		+ std::clamp(geometry.height() / 2, halfH + 4, 34);
+	if (const auto rightSize = view->rightActionSize()) {
+		const auto fastShareSkip = std::clamp(
+			(geometry.height() - rightSize->height()) / 2,
+			0,
+			st::historyFastShareBottom);
+		const auto rightTop = item->isSponsored()
+			? (geometry.top() + fastShareSkip)
+			: (geometry.top()
+				+ geometry.height()
+				- fastShareSkip
+				- rightSize->height());
+		if ((centerY + halfH + 4 > rightTop)
+			&& (rightTop - halfH - 6 >= geometry.top() + halfH)) {
+			centerY = rightTop - halfH - 6;
+		}
+	}
+
+	auto result = TranslateButton::ButtonParameters{
+		.context = item->fullId(),
+		.center = QPoint(centerX, centerY),
+		.pointer = position,
+		.mode = mode,
+	};
+	const auto btnRect = QRect(
+		centerX - halfW,
+		centerY - halfH,
+		btnSize.width(),
+		btnSize.height());
+	const auto activeOnItem = _translateButtonManager
+		&& _translateButtonManager->hasActiveContext(result.context);
+	const auto hitZone = activeOnItem
+		? geometry.united(btnRect).marginsAdded(QMargins(6, 4, 6, 4))
+		: geometry;
+	if (translateState.itemId != result.context
+		&& !hitZone.contains(position)) {
+		result.outside = true;
+	}
+	if (_translateButtonLinkId != result.context || !_translateButtonLink) {
+		_translateButtonLinkId = result.context;
+		const auto id = result.context;
+		_translateButtonLink = std::make_shared<LambdaClickHandler>(
+			crl::guard(this, [this, id] {
+				triggerManualTranslation(id);
+			}));
+	}
+	result.link = _translateButtonLink;
+	result = result.translated({ 0, top });
+	result.visibleTop = _visibleTop;
+	result.visibleBottom = _visibleBottom;
+	result.globalPointer = _mousePosition;
+	return result;
+}
+
+void ListWidget::triggerManualTranslation(FullMsgId itemId) {
+	const auto item = _session->data().message(itemId);
+	if (!item) {
+		return;
+	}
+	const auto refreshButton = crl::guard(this, [this, itemId] {
+		if (!_translateButtonManager) {
+			return;
+		}
+		if (const auto current = _session->data().message(itemId)) {
+			const auto mode = [&] {
+				if (const auto tr = current->translation()) {
+					if (tr->used) {
+						return TranslateButton::Mode::Original;
+					}
+					if (tr->requested) {
+						return TranslateButton::Mode::Loading;
+					}
+				}
+				return TranslateButton::Mode::Translate;
+			}();
+			_translateButtonManager->refreshMode(itemId, mode);
+		}
+	});
+	if (_translateTracker) {
+		_translateTracker->toggleManualTranslation(item, refreshButton);
+		return;
+	}
+	if (!item->isRegular()
+		|| item->isService()
+		|| item->originalText().empty()
+		|| item->isOnlyEmojiAndSpaces()) {
+		return;
+	}
+	auto to = Core::App().settings().translateTo();
+	if (!to) {
+		to = Ui::ChooseTranslateTo(item->history());
+	}
+	if (!to) {
+		return;
+	}
+	const auto needsRequest = item->toggleManualTranslation(to);
+	_session->data().requestItemRepaint(item);
+	refreshButton();
+	if (!needsRequest) {
+		return;
+	}
+	if (!_fallbackTranslateProvider) {
+		_fallbackTranslateProvider = Ui::CreateTranslateProvider(_session);
+	}
+	auto requests = std::vector<Ui::TranslateProviderRequest>();
+	requests.push_back(Ui::PrepareTranslateProviderRequest(
+		_fallbackTranslateProvider.get(),
+		item->history()->peer,
+		itemId.msg,
+		item->originalText()));
+	const auto owner = &_session->data();
+	_fallbackTranslateProvider->requestBatch(
+		std::move(requests),
+		to,
+		crl::guard(this, [owner, itemId, to, refreshButton](
+				int index,
+				Ui::TranslateProviderResult result) {
+			if (index != 0) {
+				return;
+			}
+			if (const auto target = owner->message(itemId)) {
+				target->translationDone(
+					to,
+					result.text.value_or(TextWithEntities()));
+				owner->requestItemRepaint(target);
+			}
+			refreshButton();
+		}),
+		crl::guard(this, [owner, itemId, refreshButton] {
+			if (const auto target = owner->message(itemId)) {
+				owner->requestItemRepaint(target);
+			}
+			refreshButton();
+		}));
+}
+
 void ListWidget::mouseActionUpdate(const QPoint &globalPosition) {
 	_mousePosition = globalPosition;
 	mouseActionUpdate();
@@ -5087,6 +5296,14 @@ void ListWidget::mouseActionUpdate() {
 		: TextState();
 	const auto replyBtnItem = session().data().message(replyBtnState.itemId);
 	const auto replyBtnView = viewForItem(replyBtnItem);
+	const auto translateBtnState = (_translateButtonManager
+		&& !reactionView
+		&& !replyBtnView)
+		? _translateButtonManager->buttonTextState(point)
+		: TextState();
+	const auto translateBtnItem = session().data().message(
+		translateBtnState.itemId);
+	const auto translateBtnView = viewForItem(translateBtnItem);
 	const auto aboutView = (_aboutView
 		&& _aboutView->view()
 		&& point.y() >= _aboutView->top
@@ -5097,6 +5314,8 @@ void ListWidget::mouseActionUpdate() {
 		? reactionView
 		: replyBtnView
 		? replyBtnView
+		: translateBtnView
+		? translateBtnView
 		: aboutView
 		? aboutView
 		: strictFindItemByY(point.y());
@@ -5127,6 +5346,11 @@ void ListWidget::mouseActionUpdate() {
 			? replyButtonParameters(view, itemPoint, replyBtnState)
 			: ReplyButton::ButtonParameters());
 	}
+	if (_translateButtonManager) {
+		_translateButtonManager->updateButton(view
+			? translateButtonParameters(view, itemPoint, translateBtnState)
+			: TranslateButton::ButtonParameters());
+	}
 	if (viewChanged && view) {
 		_reactionsItem = item;
 	}
@@ -5138,6 +5362,7 @@ void ListWidget::mouseActionUpdate() {
 		&& hasSelectedText();
 	auto dragStateUserpic = false;
 	const auto overReplyBtn = replyBtnView && replyBtnState.link;
+	const auto overTranslateBtn = translateBtnView && translateBtnState.link;
 	const auto overReaction = reactionView && reactionState.link;
 	if (overReaction) {
 		dragState = reactionState;
@@ -5145,6 +5370,9 @@ void ListWidget::mouseActionUpdate() {
 	} else if (overReplyBtn) {
 		dragState = replyBtnState;
 		lnkhost = _replyButtonManager.get();
+	} else if (overTranslateBtn) {
+		dragState = translateBtnState;
+		lnkhost = _translateButtonManager.get();
 	} else if (view) {
 		auto cursorDeltaLength = [&] {
 			auto cursorDelta = (_overState.point - _pressState.point);
@@ -5490,6 +5718,9 @@ void ListWidget::performDrag() {
 		}
 		if (_replyButtonManager) {
 			_replyButtonManager->updateButton({});
+		}
+		if (_translateButtonManager) {
+			_translateButtonManager->updateButton({});
 		}
 		_delegate->listLaunchDrag(
 			std::move(mimeData),
@@ -5876,6 +6107,9 @@ void ListWidget::itemRemoved(not_null<const HistoryItem*> item) {
 	}
 	if (_replyButtonManager) {
 		_replyButtonManager->remove(item->fullId());
+	}
+	if (_translateButtonManager) {
+		_translateButtonManager->remove(item->fullId());
 	}
 	updateItemsGeometry();
 }

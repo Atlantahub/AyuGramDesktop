@@ -10,9 +10,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_cursor_state.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/ripple_animation.h"
+#include "ui/painter.h"
+#include "window/themes/window_theme.h"
 #include "lang/lang_keys.h"
 #include "styles/style_chat.h"
 #include "styles/style_widgets.h"
+
+#include <QtGui/QPen>
 
 namespace HistoryView::ReplyButton {
 namespace {
@@ -393,3 +397,290 @@ void Manager::clearAppearAnimations() {
 }
 
 } // namespace HistoryView::ReplyButton
+
+namespace HistoryView::TranslateButton {
+namespace {
+
+constexpr auto kFadeDuration = crl::time(130);
+constexpr auto kHoverDuration = crl::time(120);
+constexpr auto kHideDelay = crl::time(320);
+
+[[nodiscard]] QString LabelForMode(Mode mode) {
+	switch (mode) {
+	case Mode::Translate: return u"\u7ffb\u8bd1"_q;
+	case Mode::Loading: return u"..."_q;
+	case Mode::Original: return u"\u539f\u6587"_q;
+	}
+	return u"\u7ffb\u8bd1"_q;
+}
+
+[[nodiscard]] QRect CenteredRect(QPoint center, QSize size) {
+	return QRect(
+		center.x() - size.width() / 2,
+		center.y() - size.height() / 2,
+		size.width(),
+		size.height());
+}
+
+} // namespace
+
+QSize ComputeButtonSize(Mode mode) {
+	const auto text = LabelForMode(mode);
+	const auto textWidth = st::msgDateTextStyle.font->width(text);
+	const auto width = std::max(38, textWidth + 18);
+	return QSize(width, st::replyCornerHeight);
+}
+
+Manager::Manager(Fn<void(QRect)> buttonUpdate)
+: _buttonUpdate(std::move(buttonUpdate))
+, _hideTimer([=] { startHide(); }) {
+}
+
+Manager::~Manager() = default;
+
+void Manager::updateButton(ButtonParameters parameters) {
+	const auto contextChanged = (_context != parameters.context);
+	if (contextChanged) {
+		if (_current) {
+			startHide();
+		}
+		_hideTimer.cancel();
+		_ripple = nullptr;
+	}
+	_context = parameters.context;
+	_lastPointer = parameters.pointer;
+	if (parameters.link) {
+		_link = parameters.link;
+	}
+	if (!_context) {
+		_hideTimer.cancel();
+		if (_current) {
+			startHide();
+		}
+		return;
+	}
+	const auto size = ComputeButtonSize(parameters.mode);
+	const auto rect = CenteredRect(parameters.center, size);
+	if (!_current) {
+		if (parameters.outside) {
+			return;
+		}
+		auto entry = std::make_unique<Entry>();
+		entry->context = _context;
+		entry->geometry = rect;
+		entry->mode = parameters.mode;
+		entry->targetOpacity = 1.;
+		const auto raw = entry.get();
+		entry->opacityAnimation.start(
+			[=] { _buttonUpdate(raw->geometry.marginsAdded(QMargins(2, 2, 2, 2))); },
+			0.,
+			1.,
+			kFadeDuration,
+			anim::sineInOut);
+		_current = std::move(entry);
+	} else {
+		const auto oldRect = _current->geometry;
+		const auto modeChanged = (_current->mode != parameters.mode);
+		_current->mode = parameters.mode;
+		if (oldRect != rect) {
+			_buttonUpdate(oldRect.marginsAdded(QMargins(2, 2, 2, 2)));
+			_current->geometry = rect;
+			_buttonUpdate(rect.marginsAdded(QMargins(2, 2, 2, 2)));
+		} else if (modeChanged) {
+			_buttonUpdate(rect.marginsAdded(QMargins(2, 2, 2, 2)));
+		}
+		if (_current->hiding) {
+			_current->hiding = false;
+			_current->targetOpacity = 1.;
+			const auto raw = _current.get();
+			_current->opacityAnimation.start(
+				[=] { _buttonUpdate(raw->geometry.marginsAdded(QMargins(2, 2, 2, 2))); },
+				_current->opacityAnimation.value(0.),
+				1.,
+				kFadeDuration,
+				anim::sineInOut);
+		}
+	}
+
+	const auto over = _current->geometry.contains(parameters.pointer);
+	if (_current->hovered != over) {
+		_current->hovered = over;
+		const auto raw = _current.get();
+		_current->hoverAnimation.start(
+			[=] { _buttonUpdate(raw->geometry.marginsAdded(QMargins(2, 2, 2, 2))); },
+			over ? 0. : 1.,
+			over ? 1. : 0.,
+			kHoverDuration,
+			anim::sineInOut);
+	}
+	if (parameters.outside && !over) {
+		if (!_hideTimer.isActive()) {
+			_hideTimer.callOnce(kHideDelay);
+		}
+	} else {
+		_hideTimer.cancel();
+	}
+}
+
+void Manager::refreshMode(FullMsgId context, Mode mode) {
+	if (!_current || _current->context != context) {
+		return;
+	}
+	const auto oldRect = _current->geometry;
+	const auto newSize = ComputeButtonSize(mode);
+	const auto newRect = CenteredRect(oldRect.center(), newSize);
+	_current->mode = mode;
+	_current->geometry = newRect;
+	_buttonUpdate(oldRect.united(newRect).marginsAdded(QMargins(2, 2, 2, 2)));
+}
+
+void Manager::startHide() {
+	if (!_current) {
+		return;
+	}
+	auto hiding = std::move(_current);
+	hiding->hiding = true;
+	hiding->targetOpacity = 0.;
+	const auto raw = hiding.get();
+	const auto from = hiding->opacityAnimation.value(1.);
+	hiding->opacityAnimation.start(
+		[=] { _buttonUpdate(raw->geometry.marginsAdded(QMargins(2, 2, 2, 2))); },
+		from,
+		0.,
+		kFadeDuration,
+		anim::sineInOut);
+	_hiding.push_back(std::move(hiding));
+	_ripple = nullptr;
+}
+
+void Manager::removeStale() {
+	_hiding.erase(
+		ranges::remove_if(_hiding, [](const std::unique_ptr<Entry> &entry) {
+			return entry->hiding
+				&& !entry->opacityAnimation.animating()
+				&& (entry->opacityAnimation.value(0.) <= 0.001);
+		}),
+		end(_hiding));
+}
+
+void Manager::paint(QPainter &p, const PaintContext &context) {
+	removeStale();
+	for (const auto &entry : _hiding) {
+		paintEntry(p, context, *entry);
+	}
+	if (_current) {
+		if (context.gestureHorizontal.ratio) {
+			startHide();
+		} else {
+			paintEntry(p, context, *_current);
+		}
+	}
+}
+
+void Manager::paintEntry(
+		QPainter &p,
+		const PaintContext &context,
+		Entry &entry) {
+	const auto rect = entry.geometry;
+	if (!context.clip.intersects(rect.marginsAdded(QMargins(2, 2, 2, 2)))) {
+		return;
+	}
+	const auto baseOpacity = entry.opacityAnimation.value(entry.targetOpacity);
+	if (baseOpacity <= 0.001) {
+		return;
+	}
+	const auto hover = entry.hoverAnimation.value(entry.hovered ? 1. : 0.);
+	const auto alpha = baseOpacity * (0.62 + 0.34 * hover);
+	const auto dark = Window::Theme::IsNightMode();
+	const auto translated = (entry.mode == Mode::Original);
+
+	p.save();
+	PainterHighQualityEnabler hq(p);
+	p.setOpacity(p.opacity() * alpha);
+
+	const auto radius = rect.height() / 2.;
+	const auto fill = dark
+		? (translated
+			? QColor(0x4a, 0x32, 0x7d, 232)
+			: QColor(0x26, 0x20, 0x38, 220))
+		: (translated
+			? QColor(0xec, 0xe5, 0xf9, 238)
+			: QColor(0xff, 0xff, 0xff, 224));
+	const auto border = dark
+		? QColor(0xc4, 0xa3, 0xff, translated ? 168 : (hover > 0.5 ? 150 : 108))
+		: QColor(0x7c, 0x4d, 0xdb, translated ? 148 : (hover > 0.5 ? 136 : 96));
+
+	const auto rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
+	p.setBrush(fill);
+	p.setPen(QPen(border, 1.));
+	p.drawRoundedRect(rf, radius - 0.5, radius - 0.5);
+
+	if (_ripple
+		&& !_ripple->empty()
+		&& _current
+		&& (&entry == _current.get())) {
+		const auto color = dark
+			? QColor(0xc4, 0xa3, 0xff, 64)
+			: QColor(0x7c, 0x4d, 0xdb, 48);
+		_ripple->paint(p, rect.x(), rect.y(), rect.width(), &color);
+		if (_ripple->empty()) {
+			_ripple.reset();
+		}
+	}
+
+	const auto textColor = dark
+		? (translated ? QColor(0xff, 0xff, 0xff) : QColor(0xe8, 0xe0, 0xff))
+		: (translated ? QColor(0x4a, 0x31, 0x8a) : QColor(0x5b, 0x3f, 0xa6));
+	p.setPen(textColor);
+	p.setFont(st::msgDateTextStyle.font);
+	p.drawText(rect, Qt::AlignCenter, LabelForMode(entry.mode));
+
+	p.restore();
+}
+
+TextState Manager::buttonTextState(QPoint position) const {
+	if (_current && _current->geometry.contains(position)) {
+		auto result = TextState(nullptr, _link);
+		result.itemId = _current->context;
+		return result;
+	}
+	return {};
+}
+
+void Manager::remove(FullMsgId context) {
+	if (_context == context) {
+		_context = {};
+		_current = nullptr;
+		_ripple = nullptr;
+		_hideTimer.cancel();
+	}
+}
+
+void Manager::clickHandlerPressedChanged(
+		const ClickHandlerPtr &action,
+		bool pressed) {
+	if (action != _link || !_current) {
+		return;
+	}
+	if (pressed) {
+		const auto inner = _current->geometry;
+		if (!_ripple) {
+			const auto mask = Ui::RippleAnimation::RoundRectMask(
+				inner.size(),
+				inner.height() / 2);
+			_ripple = std::make_unique<Ui::RippleAnimation>(
+				st::defaultRippleAnimation,
+				mask,
+				[=] {
+					if (_current) {
+						_buttonUpdate(_current->geometry);
+					}
+				});
+		}
+		_ripple->add(_lastPointer - inner.topLeft());
+	} else if (_ripple) {
+		_ripple->lastStop();
+	}
+}
+
+} // namespace HistoryView::TranslateButton
