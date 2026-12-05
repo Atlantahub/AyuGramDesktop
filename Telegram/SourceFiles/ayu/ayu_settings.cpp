@@ -520,7 +520,7 @@ void AyuSettings::validate() {
 	validateRange(_avatarCorners, 0, AyuUiSettings::kMaxAvatarCorners, defaults._avatarCorners);
 
 	const auto embeddedType = _messageShotSettings._embeddedThemeType.current();
-	auto embeddedTypeValid = (embeddedType == -1) || (embeddedType >= 0 && embeddedType <= 3); // from Window::Theme::EmbeddedType::DayBlue to Window::Theme::EmbeddedType::NightGreen
+	auto embeddedTypeValid = (embeddedType == -1) || (embeddedType >= 0 && embeddedType <= 5); // from Window::Theme::EmbeddedType::DayBlue to Window::Theme::EmbeddedType::KuromiDark
 	if (!embeddedTypeValid) {
 		_messageShotSettings._embeddedThemeType = defaults._messageShotSettings._embeddedThemeType.current();
 		_messageShotSettings._embeddedThemeAccentColor = defaults._messageShotSettings._embeddedThemeAccentColor.current();
@@ -1020,13 +1020,31 @@ void AyuSettings::setRoundConfirmation(bool val) {
 void AyuSettings::setTranslationProvider(TranslationProvider val) {
 	if ((val == TranslationProvider::Native)
 		&& !Platform::IsTranslateProviderAvailable()) {
-		val = TranslationProvider::Telegram;
+		val = TranslationProvider::Google;
 	}
 	if (_translationProvider.current() == val) return;
 	_translationProvider = val;
 	if (const auto manager = Ayu::Translator::TranslateManager::currentInstance()) {
 		manager->resetCache();
 	}
+	save();
+}
+
+void AyuSettings::setAutoTranslateChats(bool val) {
+	if (_autoTranslateChats.current() == val) return;
+	_autoTranslateChats = val;
+	save();
+}
+
+void AyuSettings::setBilingualTranslation(bool val) {
+	if (_bilingualTranslation.current() == val) return;
+	_bilingualTranslation = val;
+	save();
+}
+
+void AyuSettings::setKuromiUiEffects(bool val) {
+	if (_kuromiUiEffects.current() == val) return;
+	_kuromiUiEffects = val;
 	save();
 }
 
@@ -1159,6 +1177,9 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"voiceConfirmation", s._voiceConfirmation.current()},
 		{"roundConfirmation", s._roundConfirmation.current()},
 		{"translationProvider", s._translationProvider.current()},
+		{"autoTranslateChats", s._autoTranslateChats.current()},
+		{"bilingualTranslation", s._bilingualTranslation.current()},
+		{"kuromiUiEffects", s._kuromiUiEffects.current()},
 		{"adaptiveCoverColor", s._adaptiveCoverColor.current()},
 		{"improveLinkPreviews", s._improveLinkPreviews.current()},
 		{"crashReporting", s._crashReporting.current()},
@@ -1263,6 +1284,9 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._voiceConfirmation = j.value("voiceConfirmation", defaults._voiceConfirmation.current());
 	s._roundConfirmation = j.value("roundConfirmation", defaults._roundConfirmation.current());
 	s._translationProvider = j.value("translationProvider", defaults._translationProvider.current());
+	s._autoTranslateChats = j.value("autoTranslateChats", defaults._autoTranslateChats.current());
+	s._bilingualTranslation = j.value("bilingualTranslation", defaults._bilingualTranslation.current());
+	s._kuromiUiEffects = j.value("kuromiUiEffects", defaults._kuromiUiEffects.current());
 	s._adaptiveCoverColor = j.value("adaptiveCoverColor", defaults._adaptiveCoverColor.current());
 	s._improveLinkPreviews = j.value("improveLinkPreviews", defaults._improveLinkPreviews.current());
 	s._crashReporting = j.value("crashReporting", defaults._crashReporting.current());

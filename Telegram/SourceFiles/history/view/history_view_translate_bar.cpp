@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/ui/kuromi_fx.h"
 
 
 namespace HistoryView {
@@ -296,7 +297,20 @@ void TranslateBar::setup(not_null<History*> history) {
 
 	button->paintRequest(
 	) | rpl::on_next([=](QRect clip) {
-		QPainter(button).fillRect(clip, st::historyComposeButtonBg);
+		auto p = QPainter(button);
+		if (AyuUi::KuromiFx::IsEnabled()) {
+			AyuUi::KuromiFx::PaintTranslateBarBackground(
+				p,
+				button->rect(),
+				bool(history->translatedTo()));
+		} else {
+			p.fillRect(clip, st::historyComposeButtonBg);
+		}
+	}, button->lifetime());
+
+	AyuSettings::getInstance().kuromiUiEffectsChanges(
+	) | rpl::on_next([=] {
+		button->update();
 	}, button->lifetime());
 
 	button->setClickedCallback([=] {
@@ -404,6 +418,7 @@ void TranslateBar::setup(not_null<History*> history) {
 		if (_shouldBeShown) {
 			label->setText(phrase);
 			updateLabelGeometry();
+			button->update();
 		}
 		if (!_forceHidden) {
 			_wrap.toggle(_shouldBeShown, anim::type::normal);

@@ -113,6 +113,20 @@ void BuildTranslator(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	if (button) {
 		ayu.addBetaBadge(button);
 	}
+
+	ayu.addSettingToggle({
+		.id = u"ayu/autoTranslateChats"_q,
+		.title = tr::ayu_AutoTranslateChats(),
+		.getter = &AyuSettings::autoTranslateChats,
+		.setter = &AyuSettings::setAutoTranslateChats,
+	});
+
+	ayu.addSettingToggle({
+		.id = u"ayu/bilingualTranslation"_q,
+		.title = tr::ayu_BilingualTranslation(),
+		.getter = &AyuSettings::bilingualTranslation,
+		.setter = &AyuSettings::setBilingualTranslation,
+	});
 }
 
 void BuildShowPeerId(SectionBuilder &builder) {

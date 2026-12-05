@@ -2430,7 +2430,9 @@ void SetupDefaultThemes(
 	const auto apply = [=](const Scheme &scheme) {
 		const auto isNight = [](const Scheme &scheme) {
 			const auto type = scheme.type;
-			return (type != Type::DayBlue) && (type != Type::Default);
+			return (type != Type::DayBlue)
+				&& (type != Type::Default)
+				&& (type != Type::KuromiLight);
 		};
 		const auto currentlyIsCustom = (chosen() == Type(-1))
 			&& !Background()->themeObject().cloud.id;
@@ -2604,33 +2606,41 @@ void SetupDefaultThemes(
 		button->setCheckAlignment(style::al_top);
 		button->resizeToWidth(button->width());
 	}
-	block->resize(block->width(), buttons[0]->height());
+	const auto count = int(buttons.size());
+	const auto perRow = (count > 4) ? ((count + 1) / 2) : count;
+	const auto rows = (count + perRow - 1) / perRow;
+	const auto rowSkip = st::settingsThemesTopSkip;
+	const auto rowHeight = buttons[0]->height();
+	block->resize(
+		block->width(),
+		rows * rowHeight + (rows - 1) * rowSkip);
 	block->widthValue(
-	) | rpl::on_next([buttons = std::move(buttons)](int width) {
+	) | rpl::on_next([buttons = std::move(buttons), perRow, rowSkip, rowHeight](int width) {
 		Expects(!buttons.empty());
 
 		const auto padding = st::settingsButtonNoIcon.padding;
 		width -= padding.left() + padding.right();
 		const auto desired = st::settingsThemePreviewSize.width();
-		const auto count = int(buttons.size());
-		const auto skips = count - 1;
+		const auto skips = std::max(perRow - 1, 1);
 		const auto minSkip = st::settingsThemeMinSkip;
 		const auto single = [&] {
-			if (width >= skips * minSkip + count * desired) {
+			if (width >= (perRow - 1) * minSkip + perRow * desired) {
 				return desired;
 			}
-			return (width - skips * minSkip) / count;
+			return (width - (perRow - 1) * minSkip) / perRow;
 		}();
 		if (single <= 0) {
 			return;
 		}
-		const auto fullSkips = width - count * single;
-		const auto skip = fullSkips / float64(skips);
-		auto left = padding.left() + 0.;
-		for (const auto button : buttons) {
-			button->resizeToWidth(single);
-			button->moveToLeft(int(base::SafeRound(left)), 0);
-			left += button->width() + skip;
+		const auto fullSkips = width - perRow * single;
+		const auto skip = (perRow > 1) ? (fullSkips / float64(skips)) : 0.;
+		for (auto i = 0; i != int(buttons.size()); ++i) {
+			const auto row = i / perRow;
+			const auto col = i % perRow;
+			const auto left = padding.left() + col * (single + skip);
+			const auto top = row * (rowHeight + rowSkip);
+			buttons[i]->resizeToWidth(single);
+			buttons[i]->moveToLeft(int(base::SafeRound(left)), top);
 		}
 	}, block->lifetime());
 

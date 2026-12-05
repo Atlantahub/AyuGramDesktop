@@ -86,6 +86,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "ayu/ayu_settings.h"
 #include "ayu/ayu_state.h"
+#include "boxes/translate_box.h"
 
 
 namespace {
@@ -4548,12 +4549,26 @@ void History::translateOfferFrom(LanguageId id) {
 	} else if (!_translation) {
 		_translation = std::make_unique<HistoryTranslation>(this, id);
 		using Flag = PeerData::TranslationFlag;
-		if (peer->autoTranslation()
-			&& (peer->translationFlag() == Flag::Enabled)) {
-			translateTo(Core::App().settings().translateTo());
+		const auto autoTranslate = peer->autoTranslation()
+			&& (peer->translationFlag() == Flag::Enabled);
+		const auto ayuAutoTranslate = AyuSettings::getInstance().autoTranslateChats()
+			&& (peer->translationFlag() != Flag::Disabled);
+		if (autoTranslate || ayuAutoTranslate) {
+			if (const auto target = Ui::ChooseTranslateTo(this)) {
+				translateTo(target);
+			}
 		}
 	} else {
+		const auto hadOffer = bool(_translation->offeredFrom());
 		_translation->offerFrom(id);
+		if (!hadOffer
+			&& !_translation->translatedTo()
+			&& AyuSettings::getInstance().autoTranslateChats()
+			&& (peer->translationFlag() != PeerData::TranslationFlag::Disabled)) {
+			if (const auto target = Ui::ChooseTranslateTo(this)) {
+				translateTo(target);
+			}
+		}
 	}
 }
 

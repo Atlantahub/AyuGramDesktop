@@ -131,6 +131,8 @@ set(ayugram_files
         ayu/utils/rc_manager.h
         ayu/ui/ayu_logo.cpp
         ayu/ui/ayu_logo.h
+        ayu/ui/kuromi_fx.cpp
+        ayu/ui/kuromi_fx.h
         ayu/ui/toasts.cpp
         ayu/ui/toasts.h
         ayu/ui/ayu_userpic.cpp

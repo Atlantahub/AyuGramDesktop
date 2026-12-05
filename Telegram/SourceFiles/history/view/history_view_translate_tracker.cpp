@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "api/api_transcribes.h"
+#include "boxes/translate_box.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "data/data_changes.h"
@@ -87,6 +88,30 @@ void TranslateTracker::setup() {
 	AyuSettings::getInstance().translationProviderChanges(
 	) | rpl::on_next([=](TranslationProvider) {
 		resetProvider();
+	}, _lifetime);
+
+	AyuSettings::getInstance().bilingualTranslationChanges(
+	) | rpl::on_next([=](bool) {
+		refreshTranslatedItems();
+	}, _lifetime);
+
+	AyuSettings::getInstance().autoTranslateChatsChanges(
+	) | rpl::on_next([=](bool enabled) {
+		if (!enabled || !_trackingLanguage.current()) {
+			return;
+		}
+		checkRecognized();
+		if (_history->translateOfferedFrom()
+			&& !_history->translatedTo()
+			&& (_history->peer->translationFlag()
+				!= PeerData::TranslationFlag::Disabled)) {
+			if (const auto target = Ui::ChooseTranslateTo(_history)) {
+				_history->translateTo(target);
+				if (const auto migrated = _history->migrateFrom()) {
+					migrated->translateTo(target);
+				}
+			}
+		}
 	}, _lifetime);
 }
 
@@ -298,6 +323,25 @@ void TranslateTracker::invalidateTranslations() {
 	clear(_history);
 	if (const auto migrated = _history->migrateFrom()) {
 		clear(migrated);
+	}
+}
+
+void TranslateTracker::refreshTranslatedItems() {
+	const auto refresh = [&](not_null<History*> history) {
+		for (const auto &block : history->blocks) {
+			for (const auto &view : block->messages) {
+				const auto item = view->data();
+				if (const auto translation = item->translation()
+					; translation && translation->used) {
+					history->owner().requestItemTextRefresh(item);
+					history->owner().updateDependentMessages(item);
+				}
+			}
+		}
+	};
+	refresh(_history);
+	if (const auto migrated = _history->migrateFrom()) {
+		refresh(migrated);
 	}
 }
 
@@ -553,7 +597,15 @@ void TranslateTracker::checkRecognized(const std::vector<LanguageId> &skip) {
 		0,
 		ranges::plus(),
 		p);
-	if (count < kEnoughForTranslation) {
+	const auto autoSmallChat = AyuSettings::getInstance().autoTranslateChats()
+		&& (count > 0)
+		&& (count < kEnoughForTranslation)
+		&& (translatable > 0)
+		&& (translatable * 2 >= count);
+	if (autoSmallChat) {
+		_history->translateOfferFrom(
+			ranges::max_element(languages, ranges::less(), p)->first);
+	} else if (count < kEnoughForTranslation) {
 		// Don't change offer by small amount of messages.
 	} else if (translatable >= threshold) {
 		_history->translateOfferFrom(

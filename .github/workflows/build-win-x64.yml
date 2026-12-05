@@ -102,13 +102,17 @@ jobs:
             'C:\tools\php',
             'C:\SeleniumWebDrivers'
           )
-          foreach ($target in $targets) {
-            if (Test-Path $target) {
-              Remove-Item -Recurse -Force $target -ErrorAction SilentlyContinue
+          $vsPackages = Get-ChildItem 'C:\ProgramData\Microsoft\VisualStudio\Packages' -Exclude _Instances -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty FullName
+          $allTargets = @($targets + $vsPackages) | Where-Object { $_ -and (Test-Path $_) }
+
+          $allTargets | ForEach-Object -Parallel {
+            $t = $_
+            cmd /c "rd /s /q `"$t`" 2>nul" | Out-Null
+            if (Test-Path $t) {
+              Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue
             }
-          }
-          Get-ChildItem 'C:\ProgramData\Microsoft\VisualStudio\Packages' -Exclude _Instances -ErrorAction SilentlyContinue |
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          } -ThrottleLimit 8
           Show-Free 'after'
 
       # 防止 /MP2 编译大文件时 16GB RAM 触发 C1060 内存不足
@@ -179,6 +183,7 @@ jobs:
 
           git config --global user.email "builder@users.noreply.github.com"
           git config --global user.name "AyuGram CI"
+          git config --global core.longpaths true
 
       - name: Setup MSVC Native Tools (x64, v14.44)
         uses: Eden-CI/msvc-dev-cmd@1bd71f95d6f3d1b2b3395b335cc63bcdc90cf223 # master
@@ -496,14 +501,15 @@ jobs:
           > "%CFG_MARKER%" echo %CFG_FLAGS%
 
           :build
-          cmake --build ..\out --config Release --target Telegram --parallel 2 || exit /b 1
+          cmake --build ..\out --config Release --target Telegram --parallel 3 || exit /b 1
 
       - name: Check build tree cache eligibility
         if: always() && env.ONLY_CACHE == 'false'
         shell: bash
         run: |
           if [ -f "$TBUILD/$REPO_NAME/out/CMakeCache.txt" ]; then
-            find "$TBUILD/$REPO_NAME/out" -type f -name '*.pdb' -delete 2>/dev/null || true
+            find "$TBUILD/$REPO_NAME/out" -type f \( -name '*.pdb' -o -name '*.ilk' \) -delete 2>/dev/null || true
+            du -sh "$TBUILD/$REPO_NAME/out" 2>/dev/null || true
             echo "SAVE_OUT=true" >> "$GITHUB_ENV"
           else
             echo "SAVE_OUT=false" >> "$GITHUB_ENV"

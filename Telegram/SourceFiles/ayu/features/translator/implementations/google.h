@@ -24,6 +24,7 @@ public:
 
 	// all languages
 	[[nodiscard]] QSet<QString> supportedLanguages() const override { return {}; }
+	[[nodiscard]] int getConcurrencyLimit() const override { return 4; }
 
 	[[nodiscard]] QPointer<QNetworkReply> startSingleTranslation(
 		const MultiThreadArgs &args

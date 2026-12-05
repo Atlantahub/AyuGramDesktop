@@ -168,6 +168,7 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 		int total = 0;
 		int nextIndex = 0;
 		int inProgress = 0;
+		int succeeded = 0;
 		bool finished = false;
 
 		std::function<void()> pump;
@@ -255,6 +256,7 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 			*attemptCompleted = true;
 			state->results[i] = translated;
 			state->replies[i] = nullptr;
+			state->succeeded++;
 			state->inProgress--;
 			if (state->nextIndex >= state->total && state->inProgress == 0) {
 				finishSuccess();
@@ -264,7 +266,7 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 				state->pump();
 			}
 		};
-		singleArgs.onFail = [state, attemptCompleted, i, finishFail, maxRetries, baseWaitTime]() mutable
+		singleArgs.onFail = [state, attemptCompleted, i, finishFail, finishSuccess, maxRetries, baseWaitTime]() mutable
 		{
 			if (state->finished || *attemptCompleted) return;
 			*attemptCompleted = true;
@@ -273,7 +275,19 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 			state->retryCount[i]++;
 
 			if (state->retryCount[i] >= maxRetries) {
-				finishFail();
+				state->results[i] = {};
+				state->inProgress--;
+				if (state->nextIndex >= state->total && state->inProgress == 0) {
+					if (state->succeeded > 0) {
+						finishSuccess();
+					} else {
+						finishFail();
+					}
+					return;
+				}
+				if (!state->finished && state->pump) {
+					state->pump();
+				}
 				return;
 			}
 

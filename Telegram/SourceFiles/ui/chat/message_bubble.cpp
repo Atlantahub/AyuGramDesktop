@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/ui/kuromi_fx.h"
 
 
 namespace Ui {
@@ -361,10 +362,48 @@ void FinishBubblePatternOnMain(not_null<BubblePattern*> pattern) {
 }
 
 void PaintBubble(QPainter &p, const SimpleBubble &args) {
-	if (UsePatternBubble(args)) {
+	const auto isPattern = UsePatternBubble(args);
+	if (isPattern) {
 		PaintPatternBubble(p, args);
 	} else {
 		PaintSolidBubble(p, args);
+	}
+	if (!args.selected && AyuUi::KuromiFx::IsEnabled()) {
+		const auto &settings = AyuSettings::getInstance();
+		const auto tl = args.rounding.topLeft;
+		const auto tr = args.rounding.topRight;
+		auto bl = args.rounding.bottomLeft;
+		auto br = args.rounding.bottomRight;
+		if (settings.removeMessageTail()) {
+			if (bl == Corner::Tail) {
+				bl = Corner::Large;
+			}
+			if (br == Corner::Tail) {
+				br = Corner::Large;
+			}
+		}
+		const auto isPartialSlice =
+			(tl == Corner::None && tr == Corner::None)
+			|| (bl == Corner::None && br == Corner::None);
+		const auto small = BubbleRadiusSmall();
+		const auto large = BubbleRadiusLarge();
+		const auto radiusFor = [&](Corner c) {
+			return (c == Corner::Large)
+				? large
+				: (c == Corner::Small)
+				? small
+				: 0;
+		};
+		AyuUi::KuromiFx::PaintMessageBubbleOverlay(
+			p,
+			args.geometry,
+			radiusFor(tl),
+			radiusFor(tr),
+			radiusFor(bl),
+			radiusFor(br),
+			args.outbg,
+			isPattern,
+			isPartialSlice);
 	}
 }
 

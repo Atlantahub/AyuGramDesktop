@@ -877,6 +877,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_theme_classic" = "Classic";
 "lng_settings_theme_tinted" = "Tinted";
 "lng_settings_theme_night" = "Night";
+"lng_settings_theme_kuromi_light" = "Kuromi Light";
+"lng_settings_theme_kuromi_dark" = "Kuromi Dark";
 "lng_settings_theme_accent_title" = "Choose accent color";
 "lng_settings_theme_system_accent_color" = "System accent color";
 "lng_settings_data_storage" = "Data and storage";
@@ -8859,6 +8861,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_QuickAdminShortcuts" = "Quick Admin Shortcuts";
 "ayu_DisableGreetingSticker" = "Disable Greeting Sticker";
 "ayu_TranslationProvider" = "Translation Provider";
+"ayu_AutoTranslateChats" = "Auto-Translate Foreign Chats";
+"ayu_BilingualTranslation" = "Bilingual Display (Original + Translation)";
+"ayu_KuromiUiEffects" = "Kuromi UI & Motion Effects";
 "ayu_LinksHeader" = "Links";
 "ayu_LinksChannel" = "Channel";
 "ayu_LinksChats" = "Chats";

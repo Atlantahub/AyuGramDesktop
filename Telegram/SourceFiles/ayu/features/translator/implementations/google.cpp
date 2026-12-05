@@ -7,6 +7,9 @@
 #include "ayu/features/translator/implementations/google.h"
 
 #include "ayu/features/translator/html_parser.h"
+#include "core/application.h"
+#include "core/core_settings.h"
+#include "mtproto/mtproto_proxy_data.h"
 
 #include <memory>
 #include <QtCore/QJsonArray>
@@ -18,6 +21,7 @@
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtGui/QTextDocument>
+#include <QtNetwork/QNetworkProxy>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 
@@ -80,16 +84,22 @@ QPointer<QNetworkReply> GoogleTranslator::startSingleTranslation(
 	const auto onSuccess = args.onSuccess;
 	const auto onFail = args.onFail;
 
-	if (text.empty() || toLang.isEmpty()) {
+	if (toLang.trimmed().isEmpty()) {
 		if (onFail) onFail();
+		return nullptr;
+	}
+	if (text.empty() || text.text.trimmed().isEmpty()) {
+		if (onSuccess) onSuccess(text);
 		return nullptr;
 	}
 
 	const auto from = fromLang.trimmed().isEmpty() ? QStringLiteral("auto") : fromLang.trimmed();
 	const auto to = toLang.trimmed();
 
-	auto textToTranslate = text.text;
-	textToTranslate = textToTranslate.replace(qsl("\n"), qsl("<br>"));
+	auto textToTranslate = text.text.toHtmlEscaped();
+	textToTranslate.replace(qsl("\r\n"), qsl("<br>"));
+	textToTranslate.replace(qsl("\r"), qsl("<br>"));
+	textToTranslate.replace(qsl("\n"), qsl("<br>"));
 
 	const auto preparedText = textToTranslate;
 	QJsonArray requestRoot;
@@ -109,6 +119,18 @@ QPointer<QNetworkReply> GoogleTranslator::startSingleTranslation(
 	req.setHeader(QNetworkRequest::ContentTypeHeader, QString::fromLatin1(kGoogleContentType));
 	req.setRawHeader(QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json"));
 	req.setRawHeader(QByteArrayLiteral("X-Goog-Api-Key"), QByteArray(kGoogleDefaultApiKey));
+
+	if (Core::App().settings().proxy().isEnabled()) {
+		const auto proxy = Core::App().settings().proxy().selected();
+		if (proxy.type == MTP::ProxyData::Type::Socks5
+			|| proxy.type == MTP::ProxyData::Type::Http) {
+			_nam.setProxy(MTP::ToNetworkProxy(MTP::ToDirectIpProxy(proxy)));
+		} else {
+			_nam.setProxy(QNetworkProxy::DefaultProxy);
+		}
+	} else {
+		_nam.setProxy(QNetworkProxy::DefaultProxy);
+	}
 
 	QPointer<QNetworkReply> reply = _nam.post(req, body);
 

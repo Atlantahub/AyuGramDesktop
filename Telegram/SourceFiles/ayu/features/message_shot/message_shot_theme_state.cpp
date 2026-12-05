@@ -292,6 +292,10 @@ QString embeddedThemeDisplayName(Window::Theme::EmbeddedType type) {
 		return tr::lng_settings_theme_tinted(tr::now);
 	case Window::Theme::EmbeddedType::NightGreen:
 		return tr::lng_settings_theme_night(tr::now);
+	case Window::Theme::EmbeddedType::KuromiLight:
+		return tr::lng_settings_theme_kuromi_light(tr::now);
+	case Window::Theme::EmbeddedType::KuromiDark:
+		return tr::lng_settings_theme_kuromi_dark(tr::now);
 	}
 	return tr::ayu_MessageShotThemeDefault(tr::now);
 }

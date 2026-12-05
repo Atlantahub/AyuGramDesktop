@@ -143,6 +143,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "data/data_ai_compose_tones.h"
 #include "ayu/ayu_settings.h"
+#include "ayu/ui/kuromi_fx.h"
 #include "history/history_item_components.h"
 
 
@@ -2779,10 +2780,53 @@ void ComposeControls::init() {
 		updateOuterGeometry(rect);
 	}, _wrap->lifetime());
 
+	const auto kuromiGlowAnim = _wrap->lifetime().make_state<Ui::Animations::Basic>([=] {
+		if (_wrap->isVisible() && _wrap->isActiveWindow()) {
+			_wrap->update();
+		}
+	});
+	rpl::combine(
+		focusedValue(),
+		AyuSettings::getInstance().kuromiUiEffectsValue()
+	) | rpl::on_next([=](bool focused, bool enabled) {
+		_kuromiGlowActive = focused && enabled;
+		if (_kuromiGlowActive) {
+			_kuromiGlowStart = crl::now();
+			kuromiGlowAnim->start();
+		} else {
+			kuromiGlowAnim->stop();
+		}
+		_wrap->update();
+	}, _wrap->lifetime());
+
 	_wrap->paintRequest(
 	) | rpl::on_next([=](QRect clip) {
 		auto p = QPainter(_wrap.get());
 		paintBackground(p, _wrap->rect(), clip);
+		if (AyuUi::KuromiFx::IsEnabled()) {
+			auto glowRect = _wrap->rect();
+			if (_backgroundRect) {
+				if (_commentsShown && !_commentsShown->isHidden()) {
+					glowRect.setLeft(glowRect.left()
+						+ _commentsShown->width()
+						+ _st.commentsSkip);
+				}
+				if (_starsReaction) {
+					glowRect.setWidth(glowRect.width()
+						- _starsReaction->width()
+						- _st.starsSkip);
+				}
+			}
+			const auto active = _kuromiGlowActive && _wrap->isActiveWindow();
+			const auto elapsed = active ? (crl::now() - _kuromiGlowStart) : 0;
+			AyuUi::KuromiFx::PaintComposerGlow(
+				p,
+				glowRect,
+				_backgroundRect.has_value(),
+				_st.radius,
+				active,
+				elapsed);
+		}
 	}, _wrap->lifetime());
 
 

@@ -3559,6 +3559,7 @@ bool HistoryItem::translationShowRequiresRequest(LanguageId to) {
 		translation->requested = true;
 		translation->failed = false;
 		translation->text = {};
+		translation->bilingualText = {};
 		translation->richPage = nullptr;
 		return true;
 	} else {
@@ -3593,6 +3594,28 @@ void HistoryItem::translationDone(
 	translationDone(to, std::move(summary), std::move(result));
 }
 
+namespace {
+
+[[nodiscard]] TextWithEntities BuildBilingualTranslationText(
+		const TextWithEntities &original,
+		const TextWithEntities &translated) {
+	if (original.empty()) {
+		return translated;
+	}
+	if (translated.empty()) {
+		return original;
+	}
+	if (original.text.trimmed() == translated.text.trimmed()) {
+		return original;
+	}
+	auto combined = original;
+	combined.append(u"\n\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n"_q);
+	combined.append(translated);
+	return combined;
+}
+
+} // namespace
+
 void HistoryItem::translationDone(
 		LanguageId to,
 		TextWithEntities result,
@@ -3602,6 +3625,9 @@ void HistoryItem::translationDone(
 			translation->failed = true;
 		} else {
 			translation->text = std::move(result);
+			translation->bilingualText = BuildBilingualTranslationText(
+				originalText(),
+				translation->text);
 			translation->richPage = std::move(page);
 			if (_history->translatedTo() == to) {
 				translationToggle(translation, true);
@@ -4007,6 +4033,10 @@ const TextWithEntities &HistoryItem::translatedText() const {
 		; translation
 		&& translation->used
 		&& (translation->to == history()->translatedTo())) {
+		if (AyuSettings::getInstance().bilingualTranslation()
+			&& !translation->bilingualText.empty()) {
+			return translation->bilingualText;
+		}
 		return translation->text;
 	} else {
 		return originalText();

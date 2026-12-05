@@ -198,6 +198,12 @@ void BuildAppearance(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.setter = &AyuSettings::setMaterialSwitches,
 	});
 	ayu.addSettingToggle({
+		.id = u"ayu/kuromiUiEffects"_q,
+		.title = tr::ayu_KuromiUiEffects(),
+		.getter = &AyuSettings::kuromiUiEffects,
+		.setter = &AyuSettings::setKuromiUiEffects,
+	});
+	ayu.addSettingToggle({
 		.id = u"ayu/disableCustomBackgrounds"_q,
 		.altIds = { u"ayu/customThemes"_q },
 		.title = tr::ayu_DisableCustomBackgrounds(),

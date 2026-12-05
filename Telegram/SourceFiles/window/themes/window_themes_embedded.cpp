@@ -26,7 +26,7 @@ namespace Window {
 namespace Theme {
 namespace {
 
-constexpr auto kMaxAccentColors = 3;
+constexpr auto kMaxAccentColors = 8;
 constexpr auto kDayBaseFile = ":/gui/day-custom-base.tdesktop-theme"_cs;
 constexpr auto kNightBaseFile = ":/gui/night-custom-base.tdesktop-theme"_cs;
 
@@ -134,6 +134,7 @@ style::colorizer ColorizerFrom(
 		result.lightnessMax = 160;
 		break;
 	case EmbeddedType::DayBlue:
+	case EmbeddedType::KuromiLight:
 		result.lightnessMax = 160;
 		break;
 	case EmbeddedType::Night:
@@ -162,6 +163,22 @@ style::colorizer ColorizerFrom(
 			// callIconFg is used not only over callAnswerBg,
 			// so this contrast-forcing breaks other buttons.
 			//{ qstr("callIconFg"), Pair{ cColor("5ad1c1"), cColor("1b1f23") } }, // callAnswerBg, callBgOpaque
+		} };
+		result.lightnessMin = 64;
+		break;
+	case EmbeddedType::KuromiDark:
+		result.keepContrast = base::flat_map<QLatin1String, Pair>{ {
+			{ qstr("activeButtonFg"), Pair{ cColor("7356ba"), cColor("181521") } },
+			{ qstr("profileVerifiedCheckFg"), Pair{ cColor("7356ba"), cColor("181521") } },
+			{ qstr("overviewCheckFgActive"), Pair{ cColor("7356ba"), cColor("181521") } },
+			{ qstr("historyFileInIconFg"), Pair{ cColor("7356ba"), cColor("201c2b") } },
+			{ qstr("historyFileInIconFgSelected"), Pair{ cColor("9879e3"), cColor("473573") } },
+			{ qstr("historyFileInRadialFg"), Pair{ cColor("7356ba"), cColor("201c2b") } },
+			{ qstr("historyFileInRadialFgSelected"), Pair{ cColor("9879e3"), cColor("473573") } },
+			{ qstr("historyFileOutIconFg"), Pair{ cColor("8262d1"), cColor("352757") } },
+			{ qstr("historyFileOutIconFgSelected"), Pair{ cColor("a587eb"), cColor("523b87") } },
+			{ qstr("historyFileOutRadialFg"), Pair{ cColor("8262d1"), cColor("352757") } },
+			{ qstr("historyFileOutRadialFgSelected"), Pair{ cColor("a587eb"), cColor("523b87") } },
 		} };
 		result.lightnessMin = 64;
 		break;
@@ -264,6 +281,17 @@ std::vector<EmbeddedScheme> EmbeddedThemes() {
 			qColor("40a7e3")
 		},
 		EmbeddedScheme{
+			EmbeddedType::KuromiLight,
+			qColor("ead9fa"),
+			qColor("ece5f9"),
+			qColor("ffffff"),
+			qColor("d2c3eb"),
+			qColor("6246a8"),
+			name(tr::lng_settings_theme_kuromi_light),
+			":/gui/day-kuromi.tdesktop-theme",
+			qColor("6246a8")
+		},
+		EmbeddedScheme{
 			EmbeddedType::Night,
 			qColor("485761"),
 			qColor("5ca7d4"),
@@ -284,6 +312,17 @@ std::vector<EmbeddedScheme> EmbeddedThemes() {
 			name(tr::lng_settings_theme_night),
 			":/gui/night-green.tdesktop-theme",
 			qColor("3fc1b0")
+		},
+		EmbeddedScheme{
+			EmbeddedType::KuromiDark,
+			qColor("181521"),
+			qColor("352757"),
+			qColor("262038"),
+			qColor("5a4d78"),
+			qColor("7356ba"),
+			name(tr::lng_settings_theme_kuromi_dark),
+			":/gui/night-kuromi.tdesktop-theme",
+			qColor("7356ba")
 		},
 	};
 }
@@ -336,6 +375,28 @@ std::vector<QColor> DefaultAccentColors(EmbeddedType type) {
 			qColor("d27570"),
 			qColor("7b8799"),
 			qColor("cbac67"),
+		};
+	case EmbeddedType::KuromiLight:
+		return {
+			qColor("6246a8"),
+			qColor("c95492"),
+			qColor("7c4ddb"),
+			qColor("a84488"),
+			qColor("4a65c2"),
+			qColor("359482"),
+			qColor("cf6d55"),
+			qColor("6b6285"),
+		};
+	case EmbeddedType::KuromiDark:
+		return {
+			qColor("7356ba"),
+			qColor("d65ca0"),
+			qColor("966ff2"),
+			qColor("bd5ca8"),
+			qColor("6682e0"),
+			qColor("4ab09c"),
+			qColor("de856b"),
+			qColor("8d82ab"),
 		};
 	}
 	Unexpected("Type in Window::Theme::AccentColors.");
@@ -423,8 +484,10 @@ bool AccentColors::setFromSerialized(const QByteArray &serialized) {
 		switch (uncheckedType) {
 		case EmbeddedType::Default:
 		case EmbeddedType::DayBlue:
+		case EmbeddedType::KuromiLight:
 		case EmbeddedType::Night:
 		case EmbeddedType::NightGreen:
+		case EmbeddedType::KuromiDark:
 			data.emplace(uncheckedType, color);
 			break;
 		default:

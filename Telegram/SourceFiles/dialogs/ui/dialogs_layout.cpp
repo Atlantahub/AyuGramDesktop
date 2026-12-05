@@ -53,6 +53,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/features/filters/filters_controller.h"
+#include "ayu/ui/kuromi_fx.h"
 #include "styles/style_ayu_icons.h"
 
 
@@ -493,12 +494,38 @@ void PaintRow(
 	if (swipeTranslation) {
 		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
-	p.fillRect(geometry, bg);
-	if (!(flags & Flag::TopicJumpRipple)) {
-		auto ripple = context.active
-			? st::dialogsRippleBgActive
-			: st::dialogsRippleBg;
-		row->paintRipple(p, 0, 0, context.width, &ripple->c);
+	const auto hasUnreadAccent = !fakeRow
+		&& ((badgesState.unread && !badgesState.unreadMuted)
+			|| (badgesState.mention && !badgesState.mentionMuted));
+	if (AyuUi::KuromiFx::IsEnabled()
+		&& (context.active || context.selected || hasUnreadAccent)) {
+		p.fillRect(geometry, context.currentBg);
+		AyuUi::KuromiFx::PaintDialogRowCard(
+			p,
+			geometry,
+			context.active,
+			context.selected,
+			hasUnreadAccent,
+			context.narrow);
+		if (!(flags & Flag::TopicJumpRipple)) {
+			auto ripple = context.active
+				? st::dialogsRippleBgActive
+				: st::dialogsRippleBg;
+			p.save();
+			p.setClipPath(
+				AyuUi::KuromiFx::DialogRowCardPath(geometry, context.narrow),
+				Qt::IntersectClip);
+			row->paintRipple(p, 0, 0, context.width, &ripple->c);
+			p.restore();
+		}
+	} else {
+		p.fillRect(geometry, bg);
+		if (!(flags & Flag::TopicJumpRipple)) {
+			auto ripple = context.active
+				? st::dialogsRippleBgActive
+				: st::dialogsRippleBg;
+			row->paintRipple(p, 0, 0, context.width, &ripple->c);
+		}
 	}
 
 	if (flags & Flag::SavedMessages) {

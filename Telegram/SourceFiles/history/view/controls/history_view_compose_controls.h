@@ -670,6 +670,8 @@ private:
 	std::unique_ptr<Controls::WebpageProcessor> _preview;
 	bool _previewShown = false;
 	bool _threadFieldVisible = false;
+	crl::time _kuromiGlowStart = 0;
+	bool _kuromiGlowActive = false;
 
 	rpl::lifetime _historyLifetime;
 	rpl::lifetime _threadFieldVisibleLifetime;

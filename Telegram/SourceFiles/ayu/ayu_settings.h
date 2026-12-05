@@ -347,6 +347,9 @@ public:
 	[[nodiscard]] bool voiceConfirmation() const { return _voiceConfirmation.current(); }
 	[[nodiscard]] bool roundConfirmation() const { return _roundConfirmation.current(); }
 	[[nodiscard]] TranslationProvider translationProvider() const { return _translationProvider.current(); }
+	[[nodiscard]] bool autoTranslateChats() const { return _autoTranslateChats.current(); }
+	[[nodiscard]] bool bilingualTranslation() const { return _bilingualTranslation.current(); }
+	[[nodiscard]] bool kuromiUiEffects() const { return _kuromiUiEffects.current(); }
 	[[nodiscard]] bool adaptiveCoverColor() const { return _adaptiveCoverColor.current(); }
 	[[nodiscard]] bool improveLinkPreviews() const { return _improveLinkPreviews.current(); }
 	[[nodiscard]] bool crashReporting() const { return _crashReporting.current(); }
@@ -434,6 +437,9 @@ public:
 	void setVoiceConfirmation(bool val);
 	void setRoundConfirmation(bool val);
 	void setTranslationProvider(TranslationProvider val);
+	void setAutoTranslateChats(bool val);
+	void setBilingualTranslation(bool val);
+	void setKuromiUiEffects(bool val);
 	void setAdaptiveCoverColor(bool val);
 	void setImproveLinkPreviews(bool val);
 	void setCrashReporting(bool val);
@@ -603,6 +609,12 @@ public:
 	[[nodiscard]] rpl::producer<bool> roundConfirmationChanges() const { return _roundConfirmation.changes(); }
 	[[nodiscard]] rpl::producer<TranslationProvider> translationProviderValue() const { return _translationProvider.value(); }
 	[[nodiscard]] rpl::producer<TranslationProvider> translationProviderChanges() const { return _translationProvider.changes(); }
+	[[nodiscard]] rpl::producer<bool> autoTranslateChatsValue() const { return _autoTranslateChats.value(); }
+	[[nodiscard]] rpl::producer<bool> autoTranslateChatsChanges() const { return _autoTranslateChats.changes(); }
+	[[nodiscard]] rpl::producer<bool> bilingualTranslationValue() const { return _bilingualTranslation.value(); }
+	[[nodiscard]] rpl::producer<bool> bilingualTranslationChanges() const { return _bilingualTranslation.changes(); }
+	[[nodiscard]] rpl::producer<bool> kuromiUiEffectsValue() const { return _kuromiUiEffects.value(); }
+	[[nodiscard]] rpl::producer<bool> kuromiUiEffectsChanges() const { return _kuromiUiEffects.changes(); }
 	[[nodiscard]] rpl::producer<bool> adaptiveCoverColorValue() const { return _adaptiveCoverColor.value(); }
 	[[nodiscard]] rpl::producer<bool> adaptiveCoverColorChanges() const { return _adaptiveCoverColor.changes(); }
 	[[nodiscard]] rpl::producer<bool> improveLinkPreviewsValue() const { return _improveLinkPreviews.value(); }
@@ -704,7 +716,10 @@ private:
 	rpl::variable<bool> _gifConfirmation = false;
 	rpl::variable<bool> _voiceConfirmation = false;
 	rpl::variable<bool> _roundConfirmation = false;
-	rpl::variable<TranslationProvider> _translationProvider = TranslationProvider::Telegram;
+	rpl::variable<TranslationProvider> _translationProvider = TranslationProvider::Google;
+	rpl::variable<bool> _autoTranslateChats = true;
+	rpl::variable<bool> _bilingualTranslation = true;
+	rpl::variable<bool> _kuromiUiEffects = true;
 	rpl::variable<bool> _adaptiveCoverColor = true;
 	rpl::variable<bool> _improveLinkPreviews = false;
 	rpl::variable<bool> _crashReporting = true;
