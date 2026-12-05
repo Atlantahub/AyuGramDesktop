@@ -1,0 +1,587 @@
+name: Build AyuGram Desktop (Windows x64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      only_cache:
+        description: '仅预热并缓存第三方依赖（首次强烈建议开启或用于续传缓存）'
+        type: boolean
+        default: false
+      disable_autoupdate:
+        description: '关闭官方自动更新（二开推荐开启，避免被官方版覆盖）'
+        type: boolean
+        default: true
+      lto:
+        description: '开启 LTO 优化（链接更慢，通常关闭即可）'
+        type: boolean
+        default: false
+      qt6:
+        description: '使用 Qt 6 构建（默认 false 使用 AyuGram Win 官方默认 Qt 5.15.19）'
+        type: boolean
+        default: false
+      publish_release:
+        description: '编译完成后自动发布到 GitHub Releases'
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+      - 'custom-*'
+  schedule:
+    # 每周一、周四凌晨保活依赖缓存（防止 GitHub Actions 7 天未访问自动清理缓存）
+    - cron: '0 3 * * 1,4'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ayugram-win-x64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-win-x64:
+    name: Windows x64 Release
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    env:
+      PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+      MSVC_ARCH: "x64"
+      MSVC_TOOLSET: "14.44"
+      ONLY_CACHE: ${{ (github.event_name == 'schedule' || inputs.only_cache) && 'true' || 'false' }}
+      DISABLE_AUTOUPDATE: ${{ (github.event_name == 'workflow_dispatch' && !inputs.disable_autoupdate) && 'OFF' || 'ON' }}
+      ENABLE_LTO: ${{ inputs.lto && 'true' || 'false' }}
+      USE_QT6: ${{ inputs.qt6 && 'true' || 'false' }}
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Free up runner disk space
+        shell: pwsh
+        run: |
+          function Show-Free($label) {
+            $c = (Get-PSDrive C).Free / 1GB
+            $d = if (Test-Path D:\) { (Get-PSDrive D).Free / 1GB } else { 0 }
+            Write-Host ("{0}: C={1:N1} GB free, D={2:N1} GB free" -f $label, $c, $d)
+          }
+          Show-Free 'before'
+
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+
+          $targets = @(
+            'C:\Android',
+            'C:\Miniconda',
+            'C:\Julia',
+            'C:\msys64',
+            'C:\ghcup',
+            'C:\cabal',
+            'C:\vcpkg',
+            'C:\Program Files\MongoDB',
+            'C:\Program Files\MySQL',
+            'C:\Program Files\PostgreSQL',
+            'C:\PostgreSQL',
+            'C:\Program Files\Amazon',
+            'C:\Program Files\Microsoft SQL Server',
+            'C:\Program Files (x86)\Microsoft SQL Server',
+            'C:\Program Files\Google',
+            'C:\Program Files (x86)\Google',
+            'C:\Program Files\Mozilla Firefox',
+            'C:\Program Files\R',
+            'C:\Program Files (x86)\R',
+            'C:\ProgramData\Package Cache',
+            'C:\ProgramData\DockerDesktop',
+            "$env:LOCALAPPDATA\Docker",
+            'C:\hostedtoolcache\windows\Java_Temurin-Hotspot_jdk',
+            'C:\hostedtoolcache\windows\Ruby',
+            'C:\hostedtoolcache\windows\go',
+            'C:\hostedtoolcache\windows\PyPy',
+            'C:\tools\kotlinc',
+            'C:\tools\php',
+            'C:\SeleniumWebDrivers'
+          )
+          foreach ($target in $targets) {
+            if (Test-Path $target) {
+              Remove-Item -Recurse -Force $target -ErrorAction SilentlyContinue
+            }
+          }
+          Get-ChildItem 'C:\ProgramData\Microsoft\VisualStudio\Packages' -Exclude _Instances -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Show-Free 'after'
+
+      # 防止 /MP2 编译大文件时 16GB RAM 触发 C1060 内存不足
+      - name: Extend pagefile
+        uses: al-cheb/configure-pagefile-action@86589fd789a4de3e62ba628dda2cb10027b66d67 # v1.3
+        with:
+          minimum-size: 16GB
+          maximum-size: 32GB
+          disk-root: 'C:'
+
+      - name: Prepare build directories
+        run: |
+          if exist D:\ (
+            mkdir D:\TBuild\Libraries
+            mkdir D:\TBuild\ThirdParty
+            mklink /d %GITHUB_WORKSPACE%\TBuild D:\TBuild
+          ) else (
+            mkdir %userprofile%\TBuild\Libraries
+            mkdir %userprofile%\TBuild\ThirdParty
+            mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          )
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+          echo REPO_NAME=tdesktop>>%GITHUB_ENV%
+
+      - name: Checkout source code (with submodules)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+          path: ${{ env.TBUILD }}\tdesktop
+
+      - name: Configure SDK, cache key, and CMake flags
+        shell: bash
+        run: |
+          DOCPATH="$TBUILD/$REPO_NAME/docs/building-win.md"
+          SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          echo "Detected Windows SDK: $SDK"
+
+          # 去掉 CMake 默认 Debug /Zi，防止依赖库生成巨型 PDB
+          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake || true
+
+          QT_MODE="qt5"
+          QT_ARG=""
+          if [ "$USE_QT6" = "true" ]; then
+            QT_MODE="qt6"
+            QT_ARG="qt6"
+          fi
+          echo "QT_MODE=$QT_MODE" >> "$GITHUB_ENV"
+          echo "QT_ARG=$QT_ARG" >> "$GITHUB_ENV"
+
+          {
+            sha256sum "$TBUILD/$REPO_NAME/$PREPARE_PATH" | awk '{ print $1 }'
+            echo "$SDK"
+            echo "$QT_MODE"
+            echo "win64-release-v1"
+          } > CACHE_KEY.txt
+          CACHE_KEY="$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')"
+          echo "CACHE_KEY=$CACHE_KEY" >> "$GITHUB_ENV"
+          echo "Cache key: $CACHE_KEY"
+
+          if [ "$ENABLE_LTO" = "true" ]; then
+            echo "LTO_FLAG=-D DESKTOP_APP_ENABLE_LTO=ON" >> "$GITHUB_ENV"
+          else
+            echo "LTO_FLAG=" >> "$GITHUB_ENV"
+          fi
+
+          git config --global user.email "builder@users.noreply.github.com"
+          git config --global user.name "AyuGram CI"
+
+      - name: Setup MSVC Native Tools (x64, v14.44)
+        uses: Eden-CI/msvc-dev-cmd@1bd71f95d6f3d1b2b3395b335cc63bcdc90cf223 # master
+        with:
+          arch: ${{ env.MSVC_ARCH }}
+          sdk: ${{ env.SDK }}
+          toolset: ${{ env.MSVC_TOOLSET }}
+
+      - name: Verify target architecture
+        shell: bash
+        run: |
+          actual=$(env | sed -n 's/^[Pp]latform=//p' | head -1)
+          echo "vcvars Platform=$actual (expected x64)"
+          [ "$actual" = "x64" ] || {
+            echo "::error::Wrong target architecture: ${actual:-<unset>}"
+            exit 1
+          }
+
+      - name: Configure NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      # breakpad dump_syms 需要 legacy VC\atlmfc 和 toolset atlmfc
+      - name: Ensure ATL is available
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          Write-Host "Visual Studio: $vs"
+
+          function Find-AtlRoot {
+            if ($env:VCToolsInstallDir) {
+              $preferred = Join-Path $env:VCToolsInstallDir 'atlmfc'
+              if (Test-Path (Join-Path $preferred 'include\atlbase.h')) { return $preferred }
+            }
+            $found = Get-ChildItem "$vs\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1
+            if ($found) { return (Split-Path (Split-Path $found.FullName -Parent) -Parent) }
+            return $null
+          }
+
+          $atlRoot = Find-AtlRoot
+          if (-not $atlRoot) {
+            Write-Host 'ATL not found, installing component...'
+            $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+            $p = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList `
+              'modify', '--installPath', "`"$vs`"", `
+              '--add', 'Microsoft.VisualStudio.Component.VC.ATL', `
+              '--quiet', '--norestart', '--nocache'
+            if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
+              Write-Error "vs_installer failed with $($p.ExitCode)"; exit 1
+            }
+            $atlRoot = Find-AtlRoot
+          }
+          if (-not $atlRoot) { Write-Error 'atlbase.h still not found'; exit 1 }
+
+          $legacy = Join-Path $vs 'VC\atlmfc'
+          $toolset = Join-Path $env:VCToolsInstallDir 'atlmfc'
+          foreach ($link in @($legacy, $toolset)) {
+            if (-not (Test-Path $link)) {
+              New-Item -ItemType Junction -Path $link -Target $atlRoot | Out-Null
+              Write-Host "Linked $link -> $atlRoot"
+            }
+          }
+
+      # 拆分 3 份缓存，并使用 restore/save 分离以在超时/中断时保底保存已编译的库
+      - name: Restore ThirdParty cache
+        id: restore-tp
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: win-x64-tp-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: |
+            win-x64-tp-${{ env.CACHE_KEY }}-
+            win-x64-tp-
+
+      - name: Restore Libraries cache (non-Qt)
+        id: restore-libs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\*
+            !${{ env.LibrariesPath }}\cache_keys
+            !${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\*
+            !${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: win-x64-libs-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: |
+            win-x64-libs-${{ env.CACHE_KEY }}-
+            win-x64-libs-
+
+      - name: Restore Qt cache
+        id: restore-qt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: win-x64-qt-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: |
+            win-x64-qt-${{ env.CACHE_KEY }}-
+            win-x64-qt-
+
+      - name: Heal stale cache keys & snapshot state before prepare
+        shell: bash
+        run: |
+          mkdir -p "$TBUILD/ThirdParty/cache_keys" "$LibrariesPath/cache_keys"
+
+          drop() {
+            if [ -f "$LibrariesPath/cache_keys/$1" ]; then
+              rm -f "$LibrariesPath/cache_keys/$1"
+              echo "Dropped stale cache key $1: $2"
+            fi
+          }
+
+          if [ -f "$LibrariesPath/cache_keys/tg_angle" ] && [ ! -f "$LibrariesPath/tg_angle/out/Release/tg_angle.lib" ]; then
+            drop tg_angle "tg_angle.lib missing"
+          fi
+          if [ -f "$LibrariesPath/cache_keys/nv-codec-headers" ] && [ ! -f "$LibrariesPath/nv-codec-headers/Makefile" ]; then
+            drop nv-codec-headers "Makefile missing"
+          fi
+          if [ -f "$LibrariesPath/cache_keys/tlottie" ] && [ ! -f "$LibrariesPath/tlottie/out/lib/tlottie.lib" ]; then
+            drop tlottie "tlottie.lib missing"
+          fi
+          if [ -z "$(ls -A "$LibrariesPath/local/lib/pkgconfig" 2>/dev/null)" ]; then
+            for lib in dav1d openh264 opus libvpx; do
+              drop "$lib" "pkg-config files missing"
+            done
+          fi
+          for qtkey in "$LibrariesPath"/cache_keys/qt_*; do
+            [ -f "$qtkey" ] || continue
+            qtver="${qtkey##*qt_}"
+            if [ ! -d "$LibrariesPath/Qt-$qtver" ]; then
+              drop "qt_$qtver" "Qt-$qtver install dir missing"
+            fi
+          done
+
+          hash_keys() {
+            local dir="$1"
+            local mode="$2"
+            if [ ! -d "$dir" ]; then echo "empty"; return; fi
+            (
+              cd "$dir"
+              case "$mode" in
+                all)    find . -maxdepth 1 -type f | sort ;;
+                noqt)   find . -maxdepth 1 -type f ! -iname 'qt_*' | sort ;;
+                onlyqt) find . -maxdepth 1 -type f -iname 'qt_*' | sort ;;
+              esac
+            ) | while read -r f; do
+              echo "$f:$(cat "$dir/$f")"
+            done | sha256sum | awk '{ print $1 }'
+          }
+
+          echo "BEFORE_TP_HASH=$(hash_keys "$TBUILD/ThirdParty/cache_keys" all)" >> "$GITHUB_ENV"
+          echo "BEFORE_LIBS_HASH=$(hash_keys "$LibrariesPath/cache_keys" noqt)" >> "$GITHUB_ENV"
+          echo "BEFORE_QT_HASH=$(hash_keys "$LibrariesPath/cache_keys" onlyqt)" >> "$GITHUB_ENV"
+
+      # 预留超时缓冲（285 分钟 < 360 分钟），确保即使首次冷编依赖超时也能先落盘缓存
+      - name: Prepare third-party dependencies (win.bat)
+        timeout-minutes: 285
+        run: |
+          set CARGO_INCREMENTAL=0
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat %QT_ARG% silent
+
+      - name: Prune build intermediates & detect changed caches
+        if: always()
+        shell: bash
+        run: |
+          # 清理包管理器下载缓存
+          rm -rf "$TBUILD/ThirdParty/msys64/var/cache/pacman/pkg"/* 2>/dev/null || true
+          rm -rf "$TBUILD/ThirdParty/rust/cargo/registry/cache"/* 2>/dev/null || true
+
+          if [ -d "$LibrariesPath" ]; then
+            # Qt 已安装完成后，删除巨大的源码/编译目录 qt_5.* / qt_6.*，保留完整安装目录 Qt-5.* / Qt-6.*
+            for qtkey in "$LibrariesPath"/cache_keys/qt_*; do
+              [ -f "$qtkey" ] || continue
+              qtver="${qtkey##*qt_}"
+              if [ -d "$LibrariesPath/Qt-$qtver" ] && [ -d "$LibrariesPath/qt_$qtver" ]; then
+                echo "Removing completed Qt build dir: qt_$qtver (keeping Qt-$qtver)"
+                rm -rf "$LibrariesPath/qt_$qtver"
+              fi
+            done
+
+            # tlottie 编译完静态库后，删除巨大的 Rust target 目录
+            if [ -f "$LibrariesPath/cache_keys/tlottie" ] && [ -f "$LibrariesPath/tlottie/out/lib/tlottie.lib" ]; then
+              echo "Removing completed tlottie/target"
+              rm -rf "$LibrariesPath/tlottie/target"
+            fi
+
+            # 仅清理编译中间产物，保留全部 .lib/.a/.dll/.exe/.h/.cmake/.pc/.prl/.pri/.prf 等文件
+            find "$LibrariesPath" -type f \( \
+              -name '*.obj' -o -name '*.pdb' -o -name '*.ilk' -o -name '*.idb' \
+              -o -name '*.tlog' -o -name '*.pch' -o -name '*.ipch' -o -name '*.o' \
+            \) -delete 2>/dev/null || true
+          fi
+
+          hash_keys() {
+            local dir="$1"
+            local mode="$2"
+            if [ ! -d "$dir" ]; then echo "empty"; return; fi
+            (
+              cd "$dir"
+              case "$mode" in
+                all)    find . -maxdepth 1 -type f | sort ;;
+                noqt)   find . -maxdepth 1 -type f ! -iname 'qt_*' | sort ;;
+                onlyqt) find . -maxdepth 1 -type f -iname 'qt_*' | sort ;;
+              esac
+            ) | while read -r f; do
+              echo "$f:$(cat "$dir/$f")"
+            done | sha256sum | awk '{ print $1 }'
+          }
+
+          AFTER_TP_HASH="$(hash_keys "$TBUILD/ThirdParty/cache_keys" all)"
+          AFTER_LIBS_HASH="$(hash_keys "$LibrariesPath/cache_keys" noqt)"
+          AFTER_QT_HASH="$(hash_keys "$LibrariesPath/cache_keys" onlyqt)"
+
+          echo "SAVE_TP=$([ "$AFTER_TP_HASH" != "$BEFORE_TP_HASH" ] && echo true || echo false)" >> "$GITHUB_ENV"
+          echo "SAVE_LIBS=$([ "$AFTER_LIBS_HASH" != "$BEFORE_LIBS_HASH" ] && echo true || echo false)" >> "$GITHUB_ENV"
+          echo "SAVE_QT=$([ "$AFTER_QT_HASH" != "$BEFORE_QT_HASH" ] && echo true || echo false)" >> "$GITHUB_ENV"
+
+          echo "=== Cache state ==="
+          echo "TP changed: $([ "$AFTER_TP_HASH" != "$BEFORE_TP_HASH" ] && echo YES || echo NO)"
+          echo "Libs changed: $([ "$AFTER_LIBS_HASH" != "$BEFORE_LIBS_HASH" ] && echo YES || echo NO)"
+          echo "Qt changed: $([ "$AFTER_QT_HASH" != "$BEFORE_QT_HASH" ] && echo YES || echo NO)"
+          du -sh "$TBUILD/ThirdParty" "$LibrariesPath" 2>/dev/null || true
+
+      - name: Save ThirdParty cache
+        if: always() && env.SAVE_TP == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: win-x64-tp-${{ env.CACHE_KEY }}-${{ github.run_id }}
+
+      - name: Save Libraries cache (non-Qt)
+        if: always() && env.SAVE_LIBS == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\*
+            !${{ env.LibrariesPath }}\cache_keys
+            !${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\*
+            !${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: win-x64-libs-${{ env.CACHE_KEY }}-${{ github.run_id }}
+
+      - name: Save Qt cache
+        if: always() && env.SAVE_QT == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ${{ env.LibrariesPath }}\[qQ]t[_-]*
+            ${{ env.LibrariesPath }}\cache_keys\[qQ]t[_-]*
+          key: win-x64-qt-${{ env.CACHE_KEY }}-${{ github.run_id }}
+
+      - name: Restore build tree cache
+        if: env.ONLY_CACHE == 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}\out
+          key: win-x64-out-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: win-x64-out-${{ env.CACHE_KEY }}-
+
+      - name: Resolve API credentials
+        if: env.ONLY_CACHE == 'false'
+        shell: bash
+        env:
+          SECRET_API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          SECRET_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          if [ -n "$SECRET_API_ID" ] && [ -n "$SECRET_API_HASH" ]; then
+            echo "Using custom TDESKTOP_API_ID / TDESKTOP_API_HASH from repository secrets."
+            echo "API_ID=$SECRET_API_ID" >> "$GITHUB_ENV"
+            echo "API_HASH=$SECRET_API_HASH" >> "$GITHUB_ENV"
+            API_FP="$(printf '%s:%s' "$SECRET_API_ID" "$SECRET_API_HASH" | sha256sum | cut -c1-12)"
+          else
+            echo "::warning::TDESKTOP_API_ID / TDESKTOP_API_HASH secrets are not set. Falling back to docs/building-win.md test credentials (2040). Please configure your own secrets at Settings -> Secrets and variables -> Actions before distributing builds."
+            echo "API_ID=2040" >> "$GITHUB_ENV"
+            echo "API_HASH=b18441a1ff607e10a989891a5462e627" >> "$GITHUB_ENV"
+            API_FP="default-2040"
+          fi
+          echo "API_FP=$API_FP" >> "$GITHUB_ENV"
+
+      - name: Configure & Build AyuGram Desktop (Release x64)
+        if: env.ONLY_CACHE == 'false'
+        env:
+          _CL_: /MP2
+        run: |
+          cd %TBUILD%\%REPO_NAME%\Telegram
+
+          set "CFG_FLAGS=qt=%QT_MODE% lto=%LTO_FLAG% autoupdate=%DISABLE_AUTOUPDATE% api=%API_FP% libs=%CACHE_KEY%"
+          set "CFG_MARKER=..\out\.ci_configure_flags"
+          set "REUSE_TREE=0"
+          if exist ..\out\CMakeCache.txt if exist "%CFG_MARKER%" (
+            for /f "usebackq delims=" %%a in ("%CFG_MARKER%") do (
+              if "%%a"=="%CFG_FLAGS%" set "REUSE_TREE=1"
+            )
+          )
+
+          if "%REUSE_TREE%"=="1" (
+            echo Reusing cached CMake build tree for incremental compilation.
+            goto :build
+          )
+
+          echo Configuring CMake build tree...
+          call configure.bat x64 %QT_ARG% ^
+            -D TDESKTOP_API_ID=%API_ID% ^
+            -D TDESKTOP_API_HASH=%API_HASH% ^
+            -D CMAKE_CONFIGURATION_TYPES=Release ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=%DISABLE_AUTOUPDATE% ^
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON ^
+            -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
+            %LTO_FLAG% || exit /b 1
+
+          > "%CFG_MARKER%" echo %CFG_FLAGS%
+
+          :build
+          cmake --build ..\out --config Release --target Telegram --parallel 2 || exit /b 1
+
+      - name: Check build tree cache eligibility
+        if: always() && env.ONLY_CACHE == 'false'
+        shell: bash
+        run: |
+          if [ -f "$TBUILD/$REPO_NAME/out/CMakeCache.txt" ]; then
+            find "$TBUILD/$REPO_NAME/out" -type f -name '*.pdb' -delete 2>/dev/null || true
+            echo "SAVE_OUT=true" >> "$GITHUB_ENV"
+          else
+            echo "SAVE_OUT=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Save build tree cache
+        if: always() && env.SAVE_OUT == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}\out
+          key: win-x64-out-${{ env.CACHE_KEY }}-${{ github.run_id }}
+
+      - name: Package portable Windows build
+        if: env.ONLY_CACHE == 'false'
+        shell: pwsh
+        run: |
+          $release = "$env:TBUILD\$env:REPO_NAME\out\Release"
+          $verFile = "$env:TBUILD\$env:REPO_NAME\Telegram\build\version"
+          $appVer = (Select-String -Path $verFile -Pattern '^AppVersionStr\s+(\S+)').Matches[0].Groups[1].Value
+          echo "APP_VERSION=$appVer" >> $env:GITHUB_ENV
+
+          $deploy = Join-Path $env:GITHUB_WORKSPACE 'deploy'
+          $pkgDir = Join-Path $deploy 'AyuGram'
+          New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
+
+          $exe = Join-Path $release 'AyuGram.exe'
+          if (-not (Test-Path $exe)) {
+            Get-ChildItem $release
+            Write-Error "AyuGram.exe not found in $release"
+            exit 1
+          }
+          Copy-Item -LiteralPath $exe -Destination $pkgDir
+
+          $updater = Join-Path $release 'Updater.exe'
+          if (Test-Path $updater) {
+            Copy-Item -LiteralPath $updater -Destination $pkgDir
+          }
+
+          $modules = Join-Path $release 'modules'
+          if (Test-Path $modules) {
+            Copy-Item -LiteralPath $modules -Destination (Join-Path $pkgDir 'modules') -Recurse
+          }
+
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $zipName = "AyuGram-win-x64-$appVer-$shortSha.zip"
+          echo "ZIP_NAME=$zipName" >> $env:GITHUB_ENV
+
+          Set-Location $deploy
+          & 7z a -mx7 $zipName AyuGram\
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item -Recurse -Force $pkgDir
+          Get-ChildItem $deploy | Format-Table Name, Length
+
+      - name: Upload portable artifact
+        if: env.ONLY_CACHE == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: AyuGram-win-x64-${{ env.APP_VERSION }}
+          path: deploy\
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Publish GitHub Release
+        if: env.ONLY_CACHE == 'false' && (inputs.publish_release || startsWith(github.ref, 'refs/tags/'))
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') {
+            $env:GITHUB_REF -replace '^refs/tags/', ''
+          } else {
+            "v$($env:APP_VERSION)-$($env:GITHUB_SHA.Substring(0, 7))"
+          }
+          $zip = Join-Path $env:GITHUB_WORKSPACE "deploy\$($env:ZIP_NAME)"
+          gh release view $tag -R $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $zip -R $env:GITHUB_REPOSITORY --title "AyuGram Desktop $tag (Windows x64)" --notes "Automated Windows x64 portable build from commit $($env:GITHUB_SHA)."
+          } else {
+            gh release upload $tag $zip -R $env:GITHUB_REPOSITORY --clobber
+          }
