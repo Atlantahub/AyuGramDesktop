@@ -319,6 +319,9 @@ jobs:
             qtver="${qtkey##*qt_}"
             if [ ! -d "$LibrariesPath/Qt-$qtver" ]; then
               drop "qt_$qtver" "Qt-$qtver install dir missing"
+            elif [ ! -d "$LibrariesPath/qt_$qtver" ]; then
+              mkdir -p "$LibrariesPath/qt_$qtver"
+              echo "Restored empty marker dir qt_$qtver for cached Qt-$qtver"
             fi
           done
 
@@ -363,8 +366,9 @@ jobs:
               [ -f "$qtkey" ] || continue
               qtver="${qtkey##*qt_}"
               if [ -d "$LibrariesPath/Qt-$qtver" ] && [ -d "$LibrariesPath/qt_$qtver" ]; then
-                echo "Removing completed Qt build dir: qt_$qtver (keeping Qt-$qtver)"
+                echo "Pruning completed Qt build dir: qt_$qtver (keeping Qt-$qtver + empty marker dir)"
                 rm -rf "$LibrariesPath/qt_$qtver"
+                mkdir -p "$LibrariesPath/qt_$qtver"
               fi
             done
 
