@@ -4971,6 +4971,11 @@ TranslateButton::ButtonParameters ListWidget::translateButtonParameters(
 	const auto halfH = btnSize.height() / 2;
 	const auto gap = 10;
 
+	const auto rightPad = (!view->hasRightLayout() && view->rightActionSize())
+		? (view->rightActionSize()->width() * 2)
+		: 0;
+	const auto bubbleRight = std::max(geometry.left() + 24, geometry.right() - rightPad);
+
 	auto centerX = 0;
 	if (view->hasRightLayout()) {
 		centerX = geometry.left() - gap - halfW;
@@ -4980,12 +4985,12 @@ TranslateButton::ButtonParameters ListWidget::translateButtonParameters(
 				width() - halfW - 6);
 		}
 	} else {
-		centerX = geometry.right() + gap + halfW;
+		centerX = bubbleRight + gap + halfW;
 		if (centerX + halfW > width() - 6) {
 			const auto replySkip = ReplyButton::ComputeInnerWidth() + 18;
 			centerX = std::max(
 				halfW + 6,
-				geometry.right() - replySkip - halfW);
+				bubbleRight - replySkip - halfW);
 		}
 	}
 	centerX = std::clamp(
@@ -4994,7 +4999,7 @@ TranslateButton::ButtonParameters ListWidget::translateButtonParameters(
 		std::max(halfW + 4, width() - halfW - 4));
 
 	auto centerY = geometry.top()
-		+ std::clamp(geometry.height() / 2, halfH + 4, 34);
+		+ std::clamp(geometry.height() / 2, halfH + 2, 24);
 	if (const auto rightSize = view->rightActionSize()) {
 		const auto fastShareSkip = std::clamp(
 			(geometry.height() - rightSize->height()) / 2,
@@ -5007,7 +5012,7 @@ TranslateButton::ButtonParameters ListWidget::translateButtonParameters(
 				- fastShareSkip
 				- rightSize->height());
 		if ((centerY + halfH + 4 > rightTop)
-			&& (rightTop - halfH - 6 >= geometry.top() + halfH)) {
+			&& (rightTop - halfH - 6 >= halfH + 2)) {
 			centerY = rightTop - halfH - 6;
 		}
 	}
@@ -5023,13 +5028,18 @@ TranslateButton::ButtonParameters ListWidget::translateButtonParameters(
 		centerY - halfH,
 		btnSize.width(),
 		btnSize.height());
+	const auto overBubble = (view->pointState(position) != PointState::Outside)
+		|| geometry.contains(position);
 	const auto activeOnItem = _translateButtonManager
 		&& _translateButtonManager->hasActiveContext(result.context);
-	const auto hitZone = activeOnItem
-		? geometry.united(btnRect).marginsAdded(QMargins(6, 4, 6, 4))
-		: geometry;
+	const auto bubbleSpan = QRect(
+		QPoint(geometry.left(), 0),
+		QPoint(bubbleRight, geometry.bottom()));
+	const auto overBridge = activeOnItem
+		&& bubbleSpan.united(btnRect).marginsAdded(QMargins(8, 6, 8, 6)).contains(position);
 	if (translateState.itemId != result.context
-		&& !hitZone.contains(position)) {
+		&& !overBubble
+		&& !overBridge) {
 		result.outside = true;
 	}
 	if (_translateButtonLinkId != result.context || !_translateButtonLink) {

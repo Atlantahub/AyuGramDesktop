@@ -107,6 +107,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_who_reacted.h"
 #include "api/api_views.h"
 #include "ui/accessible/ui_accessible_item.h"
+#include "ui/basic_click_handlers.h"
 #include "lang/lang_keys.h"
 #include "data/components/factchecks.h"
 #include "data/components/sponsored_messages.h"
@@ -398,6 +399,9 @@ HistoryInner::HistoryInner(
 		[=](QRect updated) { update(updated); }))
 , _replyButtonManager(
 	std::make_unique<HistoryView::ReplyButton::Manager>(
+		[=](QRect updated) { update(updated); }))
+, _translateButtonManager(
+	std::make_unique<HistoryView::TranslateButton::Manager>(
 		[=](QRect updated) { update(updated); }))
 , _touchSelectTimer([=] { onTouchSelect(); })
 , _touchScrollTimer([=] { onTouchScrollTimer(); })
@@ -1918,6 +1922,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 	});
 
 	_replyButtonManager->paint(p, context);
+	_translateButtonManager->paint(p, context);
 	_reactionsManager->paint(p, context);
 }
 
@@ -2535,6 +2540,7 @@ void HistoryInner::performDrag() {
 		// This call enters event loop and can destroy any QObject.
 		_reactionsManager->updateButton({});
 		_replyButtonManager->updateButton({});
+		_translateButtonManager->updateButton({});
 		_controller->widget()->launchDrag(
 			std::move(mimeData),
 			crl::guard(this, [=] { mouseActionUpdate(QCursor::pos()); }));
@@ -2554,6 +2560,7 @@ void HistoryInner::itemRemoved(not_null<const HistoryItem*> item) {
 	_animatedStickersPlayed.remove(item);
 	_reactionsManager->remove(item->fullId());
 	_replyButtonManager->remove(item->fullId());
+	_translateButtonManager->remove(item->fullId());
 
 	if (_selectedTextItem == item) {
 		clearTextSelection();
@@ -4933,6 +4940,7 @@ void HistoryInner::enterEventHook(QEnterEvent *e) {
 void HistoryInner::leaveEventHook(QEvent *e) {
 	_reactionsManager->updateButton({ .cursorLeft = true });
 	_replyButtonManager->updateButton({});
+	_translateButtonManager->updateButton({});
 	if (auto item = Element::Hovered()) {
 		repaintItem(item);
 		Element::Hovered(nullptr);
@@ -5487,6 +5495,162 @@ auto HistoryInner::replyButtonParameters(
 	return result;
 }
 
+auto HistoryInner::translateButtonParameters(
+	not_null<const Element*> view,
+	QPoint position,
+	const HistoryView::TextState &translateState)
+-> HistoryView::TranslateButton::ButtonParameters {
+	using namespace HistoryView::TranslateButton;
+	const auto top = itemTop(view);
+	if (top < 0
+		|| _mouseAction == MouseAction::Dragging
+		|| inSelectionMode().inSelectionMode) {
+		return {};
+	}
+	const auto item = view->data();
+	if (!item->isRegular()
+		|| item->isService()
+		|| item->originalText().empty()
+		|| item->isOnlyEmojiAndSpaces()
+		|| !view->hasBubble()
+		|| view->unwrapped()) {
+		return {};
+	}
+	const auto geometry = view->innerGeometry();
+	if (geometry.width() <= 0 || geometry.height() <= 0) {
+		return {};
+	}
+	const auto mode = [&] {
+		if (const auto translation = item->translation()) {
+			if (translation->used) {
+				return Mode::Original;
+			}
+			if (translation->requested) {
+				return Mode::Loading;
+			}
+		}
+		return Mode::Translate;
+	}();
+	const auto btnSize = ComputeButtonSize(mode);
+	const auto halfW = btnSize.width() / 2;
+	const auto halfH = btnSize.height() / 2;
+	const auto gap = 10;
+
+	const auto rightPad = (!view->hasRightLayout() && view->rightActionSize())
+		? (view->rightActionSize()->width() * 2)
+		: 0;
+	const auto bubbleRight = std::max(geometry.left() + 24, geometry.right() - rightPad);
+
+	auto centerX = 0;
+	if (view->hasRightLayout()) {
+		centerX = geometry.left() - gap - halfW;
+		if (centerX - halfW < 6) {
+			centerX = std::min(
+				geometry.left() + gap + halfW,
+				width() - halfW - 6);
+		}
+	} else {
+		centerX = bubbleRight + gap + halfW;
+		if (centerX + halfW > width() - 6) {
+			const auto replySkip = HistoryView::ReplyButton::ComputeInnerWidth() + 18;
+			centerX = std::max(
+				halfW + 6,
+				bubbleRight - replySkip - halfW);
+		}
+	}
+	centerX = std::clamp(
+		centerX,
+		halfW + 4,
+		std::max(halfW + 4, width() - halfW - 4));
+
+	auto centerY = geometry.top()
+		+ std::clamp(geometry.height() / 2, halfH + 2, 24);
+	if (const auto rightSize = view->rightActionSize()) {
+		const auto fastShareSkip = std::clamp(
+			(geometry.height() - rightSize->height()) / 2,
+			0,
+			st::historyFastShareBottom);
+		const auto rightTop = item->isSponsored()
+			? (geometry.top() + fastShareSkip)
+			: (geometry.top()
+				+ geometry.height()
+				- fastShareSkip
+				- rightSize->height());
+		if ((centerY + halfH + 4 > rightTop)
+			&& (rightTop - halfH - 6 >= halfH + 2)) {
+			centerY = rightTop - halfH - 6;
+		}
+	}
+
+	auto result = ButtonParameters{
+		.context = item->fullId(),
+		.center = QPoint(centerX, centerY),
+		.pointer = position,
+		.mode = mode,
+	};
+	const auto btnRect = QRect(
+		centerX - halfW,
+		centerY - halfH,
+		btnSize.width(),
+		btnSize.height());
+	const auto overBubble = (view->pointState(position) != PointState::Outside)
+		|| geometry.contains(position);
+	const auto activeOnItem = _translateButtonManager
+		&& _translateButtonManager->hasActiveContext(result.context);
+	const auto bubbleSpan = QRect(
+		QPoint(geometry.left(), 0),
+		QPoint(bubbleRight, geometry.bottom()));
+	const auto overBridge = activeOnItem
+		&& bubbleSpan.united(btnRect).marginsAdded(QMargins(8, 6, 8, 6)).contains(position);
+	if (translateState.itemId != result.context
+		&& !overBubble
+		&& !overBridge) {
+		result.outside = true;
+	}
+	if (_translateButtonLinkId != result.context || !_translateButtonLink) {
+		_translateButtonLinkId = result.context;
+		const auto id = result.context;
+		_translateButtonLink = std::make_shared<LambdaClickHandler>(
+			crl::guard(this, [this, id] {
+				triggerManualTranslation(id);
+			}));
+	}
+	result.link = _translateButtonLink;
+	result = result.translated({ 0, top });
+	result.visibleTop = _visibleAreaTop;
+	result.visibleBottom = _visibleAreaBottom;
+	result.globalPointer = _mousePosition;
+	return result;
+}
+
+void HistoryInner::triggerManualTranslation(FullMsgId itemId) {
+	const auto item = session().data().message(itemId);
+	if (!item || !_translateTracker) {
+		return;
+	}
+	const auto refreshButton = crl::guard(this, [this, itemId] {
+		if (!_translateButtonManager) {
+			return;
+		}
+		if (const auto current = session().data().message(itemId)) {
+			using Mode = HistoryView::TranslateButton::Mode;
+			const auto mode = [&] {
+				if (const auto tr = current->translation()) {
+					if (tr->used) {
+						return Mode::Original;
+					}
+					if (tr->requested) {
+						return Mode::Loading;
+					}
+				}
+				return Mode::Translate;
+			}();
+			_translateButtonManager->refreshMode(itemId, mode);
+		}
+	});
+	_translateTracker->toggleManualTranslation(item, refreshButton);
+}
+
 void HistoryInner::mouseActionUpdate() {
 	if (hasPendingResizedItems()
 		|| (!_mouseActive && !window()->isActiveWindow())) {
@@ -5507,10 +5671,18 @@ void HistoryInner::mouseActionUpdate() {
 		: _replyButtonManager->buttonTextState(point);
 	const auto replyBtnItem = session().data().message(replyBtnState.itemId);
 	const auto replyBtnView = viewByItem(replyBtnItem);
+	const auto translateBtnState = (reactionView || replyBtnView)
+		? HistoryView::TextState()
+		: _translateButtonManager->buttonTextState(point);
+	const auto translateBtnItem = session().data().message(
+		translateBtnState.itemId);
+	const auto translateBtnView = viewByItem(translateBtnItem);
 	const auto view = reactionView
 		? reactionView
 		: replyBtnView
 		? replyBtnView
+		: translateBtnView
+		? translateBtnView
 		: (_aboutView
 			&& _aboutView->view()
 			&& point.y() >= _aboutView->top
@@ -5536,6 +5708,10 @@ void HistoryInner::mouseActionUpdate() {
 			view,
 			m,
 			replyBtnState));
+		_translateButtonManager->updateButton(translateButtonParameters(
+			view,
+			m,
+			translateBtnState));
 		if (changed) {
 			_reactionsItem = item;
 		}
@@ -5556,6 +5732,7 @@ void HistoryInner::mouseActionUpdate() {
 		}
 		_reactionsManager->updateButton({});
 		_replyButtonManager->updateButton({});
+		_translateButtonManager->updateButton({});
 	}
 	if (_mouseActionItem && !viewByItem(_mouseActionItem)) {
 		mouseActionCancel();
@@ -5570,12 +5747,16 @@ void HistoryInner::mouseActionUpdate() {
 		&& hasSelectedText();
 	const auto overReaction = reactionView && reactionState.link;
 	const auto overReplyBtn = replyBtnView && replyBtnState.link;
+	const auto overTranslateBtn = translateBtnView && translateBtnState.link;
 	if (overReaction) {
 		dragState = reactionState;
 		lnkhost = reactionView;
 	} else if (overReplyBtn) {
 		dragState = replyBtnState;
 		lnkhost = _replyButtonManager.get();
+	} else if (overTranslateBtn) {
+		dragState = translateBtnState;
+		lnkhost = _translateButtonManager.get();
 	} else if (item) {
 		if (item != _mouseActionItem || (m - _dragStartPosition).manhattanLength() >= QApplication::startDragDistance()) {
 			if (_mouseAction == MouseAction::PrepareDrag) {
