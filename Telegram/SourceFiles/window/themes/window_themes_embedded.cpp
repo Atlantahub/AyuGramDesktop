@@ -134,6 +134,7 @@ style::colorizer ColorizerFrom(
 		result.lightnessMax = 160;
 		break;
 	case EmbeddedType::DayBlue:
+	case EmbeddedType::CumoraLight:
 	case EmbeddedType::KuromiLight:
 		result.lightnessMax = 160;
 		break;
@@ -281,6 +282,17 @@ std::vector<EmbeddedScheme> EmbeddedThemes() {
 			qColor("40a7e3")
 		},
 		EmbeddedScheme{
+			EmbeddedType::CumoraLight,
+			qColor("f5f7fa"),
+			qColor("eaf3ff"),
+			qColor("f2f6fa"),
+			qColor("c9e0ff"),
+			qColor("3b82f6"),
+			name(tr::lng_settings_theme_cumora_light),
+			":/gui/day-cumora.tdesktop-theme",
+			qColor("3b82f6")
+		},
+		EmbeddedScheme{
 			EmbeddedType::KuromiLight,
 			qColor("ead9fa"),
 			qColor("ece5f9"),
@@ -375,6 +387,17 @@ std::vector<QColor> DefaultAccentColors(EmbeddedType type) {
 			qColor("d27570"),
 			qColor("7b8799"),
 			qColor("cbac67"),
+		};
+	case EmbeddedType::CumoraLight:
+		return {
+			qColor("3b82f6"),
+			qColor("6246a8"),
+			qColor("0ea5e9"),
+			qColor("10b981"),
+			qColor("e56b62"),
+			qColor("f59e0b"),
+			qColor("8b5cf6"),
+			qColor("64748b"),
 		};
 	case EmbeddedType::KuromiLight:
 		return {
@@ -484,6 +507,7 @@ bool AccentColors::setFromSerialized(const QByteArray &serialized) {
 		switch (uncheckedType) {
 		case EmbeddedType::Default:
 		case EmbeddedType::DayBlue:
+		case EmbeddedType::CumoraLight:
 		case EmbeddedType::KuromiLight:
 		case EmbeddedType::Night:
 		case EmbeddedType::NightGreen:

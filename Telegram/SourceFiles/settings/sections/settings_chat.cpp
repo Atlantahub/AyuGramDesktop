@@ -2432,6 +2432,7 @@ void SetupDefaultThemes(
 			const auto type = scheme.type;
 			return (type != Type::DayBlue)
 				&& (type != Type::Default)
+				&& (type != Type::CumoraLight)
 				&& (type != Type::KuromiLight);
 		};
 		const auto currentlyIsCustom = (chosen() == Type(-1))

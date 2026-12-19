@@ -108,6 +108,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_views.h"
 #include "ui/accessible/ui_accessible_item.h"
 #include "ui/basic_click_handlers.h"
+#include "ayu/ui/kuromi_fx.h"
 #include "lang/lang_keys.h"
 #include "data/components/factchecks.h"
 #include "data/components/sponsored_messages.h"
@@ -5534,7 +5535,7 @@ auto HistoryInner::translateButtonParameters(
 	const auto btnSize = ComputeButtonSize(mode);
 	const auto halfW = btnSize.width() / 2;
 	const auto halfH = btnSize.height() / 2;
-	const auto gap = 10;
+	const auto gap = AyuUi::KuromiFx::TranslateButtonGap();
 
 	const auto rightPad = (!view->hasRightLayout() && view->rightActionSize())
 		? (view->rightActionSize()->width() * 2)

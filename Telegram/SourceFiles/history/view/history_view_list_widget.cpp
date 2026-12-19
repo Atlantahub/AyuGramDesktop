@@ -69,6 +69,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/toast/toast.h"
 #include "ui/inactive_press.h"
 #include "ui/basic_click_handlers.h"
+#include "ayu/ui/kuromi_fx.h"
 #include "ui/effects/message_sending_animation_controller.h"
 #include "ui/effects/path_shift_gradient.h"
 #include "ui/effects/reaction_fly_animation.h"
@@ -4969,7 +4970,7 @@ TranslateButton::ButtonParameters ListWidget::translateButtonParameters(
 	const auto btnSize = TranslateButton::ComputeButtonSize(mode);
 	const auto halfW = btnSize.width() / 2;
 	const auto halfH = btnSize.height() / 2;
-	const auto gap = 10;
+	const auto gap = AyuUi::KuromiFx::TranslateButtonGap();
 
 	const auto rightPad = (!view->hasRightLayout() && view->rightActionSize())
 		? (view->rightActionSize()->width() * 2)

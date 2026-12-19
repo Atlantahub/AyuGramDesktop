@@ -296,6 +296,8 @@ QString embeddedThemeDisplayName(Window::Theme::EmbeddedType type) {
 		return tr::lng_settings_theme_kuromi_light(tr::now);
 	case Window::Theme::EmbeddedType::KuromiDark:
 		return tr::lng_settings_theme_kuromi_dark(tr::now);
+	case Window::Theme::EmbeddedType::CumoraLight:
+		return tr::lng_settings_theme_cumora_light(tr::now);
 	}
 	return tr::ayu_MessageShotThemeDefault(tr::now);
 }

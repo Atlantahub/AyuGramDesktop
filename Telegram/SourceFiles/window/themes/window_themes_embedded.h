@@ -21,6 +21,7 @@ enum class EmbeddedType {
 	NightGreen,
 	KuromiLight,
 	KuromiDark,
+	CumoraLight,
 };
 
 struct EmbeddedScheme {

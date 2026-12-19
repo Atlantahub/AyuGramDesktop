@@ -58,6 +58,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "mainwidget.h"
 #include "main/main_session.h"
+#include "ayu/ui/kuromi_fx.h"
 #include "settings/sections/settings_premium.h"
 #include "ui/text/text_options.h"
 #include "ui/painter.h"
@@ -853,7 +854,9 @@ bool Message::prepareRichPageTextRect(QRect &trect) const {
 		trect.setY(trect.y() - st::msgPadding.top());
 	} else {
 		if (displayFromName()) {
-			trect.setTop(trect.top() + st::msgNameFont->height);
+			trect.setTop(trect.top()
+				+ st::msgNameFont->height
+				+ AyuUi::KuromiFx::SenderHeaderOutsideGap());
 		}
 		if (const auto badge = Get<EphemeralBadge>()) {
 			trect.setTop(trect.top() + badge->height);
@@ -1560,15 +1563,23 @@ QSize Message::performCountOptimalSize() {
 				const auto &name = from
 					? _fromName
 					: item->displayHiddenSenderInfo()->nameText();
+				const auto originLabel = AyuUi::KuromiFx::SenderOriginLabel(from);
+				const auto originWidth = AyuUi::KuromiFx::SenderOriginWidth(originLabel);
 				auto namew = st::msgPadding.left()
 					+ name.maxWidth()
 					+ (_fromNameStatus
 						? st::dialogsPremiumIcon.icon.width()
 						: 0)
 					+ st::msgPadding.right();
+				if (originWidth > 0) {
+					namew += st::msgServiceFont->spacew + originWidth
+						+ (_fromNameStatus ? st::msgServiceFont->spacew : 0);
+				}
 				if (via && !displayForwardedFrom()) {
 					namew += st::msgServiceFont->spacew + via->maxWidth
-						+ (_fromNameStatus ? st::msgServiceFont->spacew : 0);
+						+ ((_fromNameStatus && originWidth <= 0)
+							? st::msgServiceFont->spacew
+							: 0);
 				}
 				if (const auto guestChat = item->Get<HistoryMessageGuestChat>()) {
 					namew += st::msgServiceFont->spacew + guestChat->maxWidth;
@@ -1926,8 +1937,18 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 		p.translate(-keyboardPosition);
 	}
 
+	const auto outsideHeaderGap = (bubble && displayFromName() && !mediaOnTop)
+		? AyuUi::KuromiFx::SenderHeaderOutsideGap()
+		: 0;
+	auto bubbleRect = g;
+	if (outsideHeaderGap > 0) {
+		const auto headerCut = st::msgNameFont->height + outsideHeaderGap;
+		if (bubbleRect.height() > headerCut + st::msgPadding.top()) {
+			bubbleRect.setTop(bubbleRect.top() + headerCut);
+		}
+	}
 	if (context.highlightPathCache) {
-		context.highlightInterpolateTo = g;
+		context.highlightInterpolateTo = bubbleRect;
 		context.highlightPathCache->clear();
 	}
 	if (bubble) {
@@ -1937,7 +1958,7 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 		}
 		const auto simple = Ui::SimpleBubble{
 			.st = context.st,
-			.geometry = g,
+			.geometry = bubbleRect,
 			.pattern = context.bubblesPattern,
 			.patternViewport = context.viewport,
 			.outerWidth = width(),
@@ -2576,6 +2597,15 @@ void Message::paintFromName(
 	if (!displayFromName()) {
 		return;
 	}
+	const auto outsideGap = AyuUi::KuromiFx::SenderHeaderOutsideGap();
+	const auto savedTrect = trect;
+	if (outsideGap > 0) {
+		trect = QRect(
+			trect.left() - st::msgPadding.left() + 3,
+			trect.top() - st::msgPadding.top() + 1,
+			trect.width() + st::msgPadding.left() + st::msgPadding.right() - 6,
+			st::msgNameFont->height);
+	}
 	const auto badgeWidth = rightBadgeWidth();
 	auto availableLeft = trect.left();
 	auto availableWidth = trect.width();
@@ -2608,11 +2638,19 @@ void Message::paintFromName(
 	const auto viaSkipWidth = viaShown
 		? (via->width + st::msgServiceFont->spacew)
 		: 0;
-	const auto nameAvailableWidth = std::max(
-		((statusWidth && availableWidth > statusWidth)
-			? (availableWidth - statusWidth)
-			: availableWidth) - viaSkipWidth,
-		0);
+	const auto originLabel = AyuUi::KuromiFx::SenderOriginLabel(from);
+	const auto originWidth = AyuUi::KuromiFx::SenderOriginWidth(originLabel);
+	const auto originSkipWidth = (originWidth > 0)
+		? (originWidth + st::msgServiceFont->spacew)
+		: 0;
+	const auto baseNameWidth = ((statusWidth && availableWidth > statusWidth)
+		? (availableWidth - statusWidth)
+		: availableWidth) - viaSkipWidth;
+	const auto originReserve = (originSkipWidth > 0
+		&& baseNameWidth > originSkipWidth + st::msgNameFont->spacew * 8)
+		? originSkipWidth
+		: 0;
+	const auto nameAvailableWidth = std::max(baseNameWidth - originReserve, 0);
 	if (statusWidth && availableWidth > statusWidth) {
 		const auto x = availableLeft
 			+ std::min(nameAvailableWidth, nameText->maxWidth());
@@ -2683,6 +2721,19 @@ void Message::paintFromName(
 		+ st::msgServiceFont->spacew;
 	availableLeft += skipWidth;
 	availableWidth -= skipWidth;
+
+	if (originWidth > 0 && availableWidth >= originWidth) {
+		AyuUi::KuromiFx::PaintSenderOrigin(
+			p,
+			availableLeft,
+			trect.top(),
+			availableWidth,
+			st::msgNameFont->height,
+			originLabel);
+		const auto originSkip = originWidth + st::msgServiceFont->spacew;
+		availableLeft += originSkip;
+		availableWidth -= originSkip;
+	}
 
 	if (via && !displayForwardedFrom() && availableWidth > 0) {
 		p.setPen(stm->msgServiceFg);
@@ -2812,7 +2863,8 @@ void Message::paintFromName(
 			}
 		}
 	}
-	trect.setY(trect.y() + st::msgNameFont->height);
+	trect = savedTrect;
+	trect.setY(trect.y() + st::msgNameFont->height + outsideGap);
 }
 
 void Message::paintEphemeralBadge(
@@ -4310,6 +4362,15 @@ bool Message::getStateFromName(
 	if (!displayFromName()) {
 		return false;
 	}
+	const auto outsideGap = AyuUi::KuromiFx::SenderHeaderOutsideGap();
+	const auto savedTrect = trect;
+	if (outsideGap > 0) {
+		trect = QRect(
+			trect.left() - st::msgPadding.left() + 3,
+			trect.top() - st::msgPadding.top() + 1,
+			trect.width() + st::msgPadding.left() + st::msgPadding.right() - 6,
+			st::msgNameFont->height);
+	}
 	if (point.y() >= trect.top() && point.y() < trect.top() + st::msgNameFont->height) {
 		auto availableLeft = trect.left();
 		auto availableWidth = trect.width();
@@ -4338,11 +4399,19 @@ bool Message::getStateFromName(
 		const auto viaSkipWidth = viaShown
 			? (via->width + st::msgServiceFont->spacew)
 			: 0;
-		const auto nameAvailableWidth = std::max(
-			((statusWidth && availableWidth > statusWidth)
-				? (availableWidth - statusWidth)
-				: availableWidth) - viaSkipWidth,
-			0);
+		const auto originLabel = AyuUi::KuromiFx::SenderOriginLabel(from);
+		const auto originWidth = AyuUi::KuromiFx::SenderOriginWidth(originLabel);
+		const auto originSkipWidth = (originWidth > 0)
+			? (originWidth + st::msgServiceFont->spacew)
+			: 0;
+		const auto baseNameWidth = ((statusWidth && availableWidth > statusWidth)
+			? (availableWidth - statusWidth)
+			: availableWidth) - viaSkipWidth;
+		const auto originReserve = (originSkipWidth > 0
+			&& baseNameWidth > originSkipWidth + st::msgNameFont->spacew * 8)
+			? originSkipWidth
+			: 0;
+		const auto nameAvailableWidth = std::max(baseNameWidth - originReserve, 0);
 		const auto nameWidth = std::min(
 			nameText->maxWidth(),
 			nameAvailableWidth);
@@ -4376,6 +4445,12 @@ bool Message::getStateFromName(
 			+ st::msgServiceFont->spacew;
 		availableLeft += skipWidth;
 		availableWidth -= skipWidth;
+
+		if (originWidth > 0 && availableWidth >= originWidth) {
+			const auto originSkip = originWidth + st::msgServiceFont->spacew;
+			availableLeft += originSkip;
+			availableWidth -= originSkip;
+		}
 
 		if (via
 			&& !displayForwardedFrom()
@@ -4486,7 +4561,8 @@ bool Message::getStateFromName(
 			}
 		}
 	}
-	trect.setTop(trect.top() + st::msgNameFont->height);
+	trect = savedTrect;
+	trect.setTop(trect.top() + st::msgNameFont->height + outsideGap);
 	return false;
 }
 
@@ -4955,7 +5031,9 @@ void Message::updatePressed(QPoint point) {
 			trect.setY(trect.y() - st::msgPadding.top());
 		} else {
 			if (displayFromName()) {
-				trect.setTop(trect.top() + st::msgNameFont->height);
+				trect.setTop(trect.top()
+					+ st::msgNameFont->height
+					+ AyuUi::KuromiFx::SenderHeaderOutsideGap());
 			}
 			if (displayedTopicButton()) {
 				trect.setTop(trect.top()
@@ -6520,7 +6598,8 @@ QRect Message::innerGeometry() const {
 
 		if (displayFromName()) {
 			// See paintFromName().
-			cut(st::msgNameFont->height);
+			cut(st::msgNameFont->height
+				+ AyuUi::KuromiFx::SenderHeaderOutsideGap());
 		}
 		if (displayedTopicButton()) {
 			cut(st::topicButtonSkip
@@ -6859,7 +6938,8 @@ int Message::resizeContentGetHeight(int newWidth) {
 
 		if (displayFromName()) {
 			fromNameUpdated(contentWidth);
-			newHeight += st::msgNameFont->height;
+			newHeight += st::msgNameFont->height
+				+ (!mediaOnTop ? AyuUi::KuromiFx::SenderHeaderOutsideGap() : 0);
 		} else if (via && !displayForwardedFrom()) {
 			via->resize(contentWidth - st::msgPadding.left() - st::msgPadding.right());
 			newHeight += st::msgNameFont->height;

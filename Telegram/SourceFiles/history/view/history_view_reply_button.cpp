@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_reply_button.h"
 
 #include "history/view/history_view_cursor_state.h"
+#include "ayu/ui/kuromi_fx.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
@@ -406,10 +407,11 @@ constexpr auto kHoverDuration = crl::time(120);
 constexpr auto kHideDelay = crl::time(320);
 
 [[nodiscard]] QString LabelForMode(Mode mode) {
+	const auto st = AyuUi::KuromiFx::CurrentTranslateButtonStyle();
 	switch (mode) {
-	case Mode::Translate: return u"\u7ffb\u8bd1"_q;
+	case Mode::Translate: return st.labelTranslate.isEmpty() ? u"\u7ffb\u8bd1"_q : st.labelTranslate;
 	case Mode::Loading: return u"..."_q;
-	case Mode::Original: return u"\u539f\u6587"_q;
+	case Mode::Original: return st.labelOriginal.isEmpty() ? u"\u539f\u6587"_q : st.labelOriginal;
 	}
 	return u"\u7ffb\u8bd1"_q;
 }
@@ -589,49 +591,38 @@ void Manager::paintEntry(
 	if (baseOpacity <= 0.001) {
 		return;
 	}
+	const auto st = AyuUi::KuromiFx::CurrentTranslateButtonStyle();
 	const auto hover = entry.hoverAnimation.value(entry.hovered ? 1. : 0.);
-	const auto alpha = baseOpacity * (0.62 + 0.34 * hover);
-	const auto dark = Window::Theme::IsNightMode();
+	const auto alpha = baseOpacity
+		* (st.idleOpacity + (st.hoverOpacity - st.idleOpacity) * hover);
 	const auto translated = (entry.mode == Mode::Original);
 
 	p.save();
 	PainterHighQualityEnabler hq(p);
 	p.setOpacity(p.opacity() * alpha);
 
-	const auto radius = rect.height() / 2.;
-	const auto fill = dark
-		? (translated
-			? QColor(0x4a, 0x32, 0x7d, 232)
-			: QColor(0x26, 0x20, 0x38, 220))
-		: (translated
-			? QColor(0xec, 0xe5, 0xf9, 238)
-			: QColor(0xff, 0xff, 0xff, 224));
-	const auto border = dark
-		? QColor(0xc4, 0xa3, 0xff, translated ? 168 : (hover > 0.5 ? 150 : 108))
-		: QColor(0x7c, 0x4d, 0xdb, translated ? 148 : (hover > 0.5 ? 136 : 96));
+	const auto radius = std::min(qreal(st.radius), rect.height() / 2.);
+	const auto fill = translated ? st.bgActive : st.bg;
+	const auto border = (translated || hover > 0.5) ? st.borderActive : st.border;
 
 	const auto rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
 	p.setBrush(fill);
 	p.setPen(QPen(border, 1.));
-	p.drawRoundedRect(rf, radius - 0.5, radius - 0.5);
+	p.drawRoundedRect(rf, std::max(qreal(0.), radius - 0.5), std::max(qreal(0.), radius - 0.5));
 
 	if (_ripple
 		&& !_ripple->empty()
 		&& _current
 		&& (&entry == _current.get())) {
-		const auto color = dark
-			? QColor(0xc4, 0xa3, 0xff, 64)
-			: QColor(0x7c, 0x4d, 0xdb, 48);
+		auto color = st.borderActive;
+		color.setAlpha(60);
 		_ripple->paint(p, rect.x(), rect.y(), rect.width(), &color);
 		if (_ripple->empty()) {
 			_ripple.reset();
 		}
 	}
 
-	const auto textColor = dark
-		? (translated ? QColor(0xff, 0xff, 0xff) : QColor(0xe8, 0xe0, 0xff))
-		: (translated ? QColor(0x4a, 0x31, 0x8a) : QColor(0x5b, 0x3f, 0xa6));
-	p.setPen(textColor);
+	p.setPen(translated ? st.textColorActive : st.textColor);
 	p.setFont(st::msgDateTextStyle.font);
 	p.drawText(rect, Qt::AlignCenter, LabelForMode(entry.mode));
 
